@@ -1,5 +1,5 @@
 <div align="center">
-  <h1>⚛️ Foundry Qt</h1>
+  <h1><img src="https://github.com/05remla/repo_images/blob/main/splash.png" alt="Splash"></h1>
   <p><b>A powerful, open-source Msty.ai-like desktop client for interacting with LLMs and orchestrating AI agents.</b></p>
   <p>
     <img src="https://img.shields.io/badge/Python-3.8+-blue.svg" alt="Python Version">
