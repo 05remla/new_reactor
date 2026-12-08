@@ -254,6 +254,9 @@ class ReplApp:
             "repeat_penalty": inf.get("repeat_penalty", self.config.get("repeat_penalty", 1.1)),
             "max_tokens": inf.get("max_tokens", self.config.get("max_tokens", 0))
         }
+        reasoning_effort = inf.get("reasoning_effort", self.config.get("reasoning_effort"))
+        if reasoning_effort:
+            overrides["reasoning_effort"] = reasoning_effort
         
         llm = core_engine.setup_llm(self.config, agent_cfg, overrides)
 

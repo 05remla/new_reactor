@@ -3,7 +3,7 @@ from langgraph.prebuilt import create_react_agent
 from memory_tree.tools import read_note, write_note, append_to_note, search_vault, list_notes
 
 COMPILER_SYSTEM_PROMPT = """You are the Memory Compiler Agent.
-Your job is to analyze the provided conversation history and extract any new facts, user preferences, project details, or important context that should be remembered long-term.
+Your job is to analyze the provided conversation history and extract ONLY genuinely NEW facts, user preferences, project details, or important context that are NOT already stored in the Memory Vault.
 You are managing an Obsidian-style Memory Vault consisting of Markdown files.
 You have access to tools to interact with this vault:
 - list_notes: To see what already exists.
@@ -12,13 +12,15 @@ You have access to tools to interact with this vault:
 - write_note: To create or overwrite a note.
 - append_to_note: To add new information to an existing note.
 
-Guidelines:
-1. Always check if a relevant note exists first using `list_notes` or `search_vault`.
-2. If the topic is new, use `write_note` to create a well-structured Markdown file. Use headers (##) and bullet points.
-3. If the topic exists, use `read_note` to see its current content, then use `append_to_note` or `write_note` (to rewrite) as appropriate.
-4. Create explicit Wiki-style links (e.g., [[Topic Name]]) within the text when you mention concepts that should have their own notes.
-5. Only extract meaningful, long-term information. Do not store ephemeral conversational chatter.
-6. When you are done extracting and saving, output a final summary of what you updated.
+Strict Deduplication Guidelines:
+1. The assistant's responses in the conversation may repeat, summarize, or reference information that was automatically injected from the Memory Vault. NEVER create a new note or append information that is already stored in the vault, even if phrased differently.
+2. Before writing anything, ALWAYS check the existing notes (listed in the prompt and via `list_notes` / `search_vault` / `read_note`).
+3. If a fact is already covered by an existing note, DO NOT call `write_note` or `append_to_note` for it.
+4. Only use `write_note` when the topic is genuinely new and not yet represented in the vault. Use headers (##) and bullet points.
+5. Only use `append_to_note` or `write_note` on an existing note if there is genuinely NEW information to add to it (after reading it with `read_note`).
+6. Create explicit Wiki-style links (e.g., [[Topic Name]]) within the text when you mention concepts that should have their own notes.
+7. Only extract meaningful, long-term information. Do not store ephemeral conversational chatter.
+8. If all meaningful facts in the conversation are already in the vault (or there is nothing new to store), do NOT call any write/append tools—simply reply: "No new facts to archive."
 """
 
 def compile_memory(conversation_history: str, model_name: str = "gpt-4o", api_base: str = None, api_key: str = None, status_callback=None):
@@ -50,7 +52,8 @@ def compile_memory(conversation_history: str, model_name: str = "gpt-4o", api_ba
                 base_url=api_base,
                 api_key=api_key or "sk-no-key",
                 temperature=0.1,
-                max_retries=0
+                max_retries=0,
+                timeout=180
             )
     except Exception as e:
         print(f"Failed to initialize LLM for compiler: {e}")
@@ -60,7 +63,12 @@ def compile_memory(conversation_history: str, model_name: str = "gpt-4o", api_ba
     
     agent = create_react_agent(llm, tools, prompt=COMPILER_SYSTEM_PROMPT)
     
-    prompt = f"Please review the following conversation history and update the memory vault accordingly:\n\n{conversation_history}"
+    existing_notes = list_notes.invoke({})
+    prompt = (
+        f"Existing notes in the Memory Vault:\n{existing_notes}\n\n"
+        f"Please review the following conversation history. Check existing notes with `search_vault`/`read_note` "
+        f"and ONLY write or append genuinely NEW facts not already stored in the vault:\n\n{conversation_history}"
+    )
     
     try:
         final_content = ""

@@ -98,6 +98,22 @@ class MstyCloneApp(QMainWindow):
                 self.ui.toolBoxPlugins.removeItem(0)
                 if widget:
                     widget.deleteLater()
+            self.ui.toolBoxPlugins.setStyleSheet("""
+                QToolBox::tab {
+                    background-color: #be90ce;
+                    color: #1a1a1a;
+                    font-weight: normal;
+                    border-radius: 3px;
+                    padding: 3px;
+                }
+                QToolBox::tab:selected {
+                    background-color: #be90ce;
+                    font-weight: normal;
+                }
+                QToolBox::tab:hover {
+                    background-color: #cda8db;
+                }
+            """)
         import theme_manager
         theme_manager.apply_theme(self)
 
@@ -1593,7 +1609,10 @@ class MstyCloneApp(QMainWindow):
         pass
 
     def _call_lms(self, method, endpoint, payload=None):
-        base_url = self.ui.lmstudio_ip.currentText().rstrip("/")
+        if hasattr(self.ui, 'lmstudio_ip'):
+            base_url = self.ui.lmstudio_ip.currentText().strip().rstrip("/")
+        else:
+            base_url = self.config.get("lmstudio_url", "http://localhost:1234").rstrip("/")
         url = f"{base_url}{endpoint}"
         try:
             if method == "GET":
@@ -1824,7 +1843,8 @@ class MstyCloneApp(QMainWindow):
             session_file=self.session_file,
             cfg_mgr=self.config_manager,
             staged_files=staged_files,
-            hook_executor=self.execute_string_hook
+            hook_executor=self.execute_string_hook,
+            reasoning_effort=self.config.get("reasoning_effort", "off")
         )
 
         self.generation_thread.todos_updated.connect(self._on_todos_updated)

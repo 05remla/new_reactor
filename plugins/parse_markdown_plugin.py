@@ -12,12 +12,8 @@ PLUGIN_META = {
 
 def get_asset_content(plugin_file_path, rel_path):
     # Assumes plugin is in `<app_dir>/plugins/`
-    # app_dir = os.path.dirname(os.path.dirname(os.path.abspath(plugin_file_path)))
-    # asset_path = os.path.join(app_dir, "web_assets", rel_path)
-    # with open(asset_path, "r", encoding="utf-8") as f:
-    #     return f.read()
-
-    asset_path = os.path.join("/home/leo/.pyvirtenvs/msty_like/heavy", "web_assets", rel_path)
+    app_dir = os.path.dirname(os.path.dirname(os.path.abspath(plugin_file_path)))
+    asset_path = os.path.join(app_dir, "web_assets", rel_path)
     with open(asset_path, "r", encoding="utf-8") as f:
         return f.read()
 

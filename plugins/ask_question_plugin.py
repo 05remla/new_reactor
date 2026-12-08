@@ -11,7 +11,8 @@ In CLI mode, it prompts the user in the console.
 
 import sys
 import threading
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtCore import QObject, pyqtSignal, Qt
+from PyQt5.QtWidgets import QDialog, QVBoxLayout, QLabel, QPlainTextEdit, QDialogButtonBox
 
 PLUGIN_META = {
     "name": "Ask Question",
@@ -19,6 +20,46 @@ PLUGIN_META = {
     "description": "Allows agents to seek clarification from the user mid-generation without breaking the tool chain.",
     "author": "ITReactor"
 }
+
+class AskQuestionDialog(QDialog):
+    """Multi-line question dialog using a QPlainTextEdit widget for user clarification."""
+    def __init__(self, parent=None, title="Agent Question", question=""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(520, 320)
+        self.setMinimumSize(400, 240)
+
+        layout = QVBoxLayout(self)
+
+        self.questionLabel = QLabel(question, self)
+        self.questionLabel.setWordWrap(True)
+        layout.addWidget(self.questionLabel)
+
+        self.plainTextEditWidget = QPlainTextEdit(self)
+        self.plainTextEditWidget.setPlaceholderText("Type your response here... (Ctrl+Enter or click OK to submit)")
+        layout.addWidget(self.plainTextEditWidget)
+
+        self.buttonBox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+        layout.addWidget(self.buttonBox)
+
+        self.plainTextEditWidget.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and (event.modifiers() & Qt.ControlModifier):
+            self.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def get_text(self) -> str:
+        return self.plainTextEditWidget.toPlainText().strip()
+
+    @classmethod
+    def getPlainText(cls, parent=None, title="Agent Question", question=""):
+        dialog = cls(parent, title=title, question=question)
+        result = dialog.exec_()
+        return dialog.get_text(), result == QDialog.Accepted
 
 class QuestionBridge(QObject):
     """Bridge for cross-thread communication between worker thread and Qt main thread."""
@@ -30,7 +71,6 @@ class QuestionBridge(QObject):
         self.question_requested.connect(self._handle_question_dialog)
 
     def _handle_question_dialog(self, question: str, state: dict):
-        from PyQt5.QtWidgets import QInputDialog, QLineEdit
         try:
             # Show input dialog on Qt main thread
             title = "Agent Question"
@@ -45,7 +85,7 @@ class QuestionBridge(QObject):
                 )
 
             parent = self.parent_window if self.parent_window else None
-            text, ok = QInputDialog.getText(parent, title, label, QLineEdit.Normal, "")
+            text, ok = AskQuestionDialog.getPlainText(parent, title, label)
             
             if ok and text.strip():
                 state["answer"] = text.strip()

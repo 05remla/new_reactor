@@ -4,6 +4,81 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).   
    
+## [Unreleased] - 2026-12-06
+
+### Fixed
+- **Context Compressor (`context_compressor_plugin`) Silent 401 Failure**:
+  - Updated `plugin_compressor_hook` in [plugins/context_compressor_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/context_compressor_plugin.py) to resolve the API key from `agent_cfg["api_key"]` and `config["provider_keys"]` for the compressor agent's `provider_url` instead of always sending the global `config["api_key"]` (which caused `401` errors on providers with dedicated keys such as `http://100.106.117.77:8888/v1`).
+  - Added `timeout=120` to `requests.post`, immediate status bar feedback when clicking **Compress Active Context Now**, and thread-safe UI error reporting via `_CompressorNotifier`.
+  - Added unit test in [tests/test_context_compressor.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_context_compressor.py).
+
+## [Unreleased] - 2026-12-05
+
+### Fixed
+- **Prevent Redundant Memory Vault Notes from Injected Context**:
+  - Updated `build_system_prompt` in [core_engine.py](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py) so the `=== MEMORY VAULT CONTEXT ===` system hint explicitly states that the injected snippets are already stored in the Memory Vault and must not be re-saved or duplicated into new notes.
+  - Updated `COMPILER_SYSTEM_PROMPT` and `compile_memory` in [memory-tree/memory_tree/compiler.py](file:///home/leo/.pyvirtenvs/new_reactor/memory-tree/memory_tree/compiler.py) to pre-populate the existing `list_notes` inventory in the compiler prompt and enforce strict deduplication before calling `write_note` or `append_to_note`.
+  - Updated `memory_archivist_agent` in [subagents.py](file:///home/leo/.pyvirtenvs/new_reactor/subagents.py) with matching deduplication instructions.
+- **Auto-Archivist (`memory_archivist_plugin`) Hanging / Failing Silently on Unreachable `MemoryManager` Endpoint**:
+  - Updated `MemoryManager` agent profile in [workspaces/latest_space/agents/MemoryManager.json](file:///home/leo/.pyvirtenvs/new_reactor/workspaces/latest_space/agents/MemoryManager.json) from the unreachable `http://100.106.117.77:8081/v1` endpoint to `http://localhost:8081/v1` where `ibm/granite-4-h-tiny` is served.
+  - Added `timeout=180` to `ChatOpenAI` in [memory-tree/memory_tree/compiler.py](file:///home/leo/.pyvirtenvs/new_reactor/memory-tree/memory_tree/compiler.py) (`compile_memory`) so unreachable endpoints still fail instead of leaving `_is_archiving = True` blocked, while allowing slower local models enough time to respond.
+  - Updated [memory-tree/memory_tree/background_archivist.py](file:///home/leo/.pyvirtenvs/new_reactor/memory-tree/memory_tree/background_archivist.py) (`ArchivistThread.run`) to look up `provider_keys` using the resolved agent `api_base`.
+  - Updated [plugins/memory_archivist_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/memory_archivist_plugin.py) to pass a shallow copy of `main_window.messages` to `ArchivistThread` and surface errors in `main_window.statusBar()` when available.
+
+## [Unreleased] - 2026-12-04
+
+### Fixed
+- **Agent Manager Model Fetch `KeyError` on Unauthenticated Providers**:
+  - Updated `_fetch_lms_models` in [agent_manager.py](file:///home/leo/.pyvirtenvs/new_reactor/agent_manager.py) to safely look up `provider_keys` with `.get(api_base)` (guarding against missing `provider_keys` or unkeyed local providers such as `http://localhost:8081/v1`), strip whitespace from keys, and omit the `Authorization` header when no key is configured.
+  - Added unit tests in [tests/test_agent_manager.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_agent_manager.py) covering model fetching with missing provider keys and whitespace-padded keys.
+- **Markdown Parser Plugin Asset Path**:
+  - Updated `get_asset_content` in [plugins/parse_markdown_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/parse_markdown_plugin.py) to resolve `web_assets/` relative to the project root (`os.path.dirname(os.path.dirname(os.path.abspath(plugin_file_path)))`) instead of the hardcoded `/home/leo/.pyvirtenvs/msty_like/heavy` path.
+
+## [Unreleased] - 2026-10-23   
+   
+### Fixed   
+- **LangGraph Swarm Plugin Compatibility with New `MainWindow` UI**:   
+  - Updated [plugins/langgraph_swarm_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/langgraph_swarm_plugin.py) (`LGLibSwarmThread` and `AgentConfigDialog`) to resolve the active agent profile from `main_window.ui.agent_combo` via `config_manager.get_agent_config()` instead of the removed `main_window.ui.model_combo`, pulling `model_name`, `provider_url`, `api_key` (via `provider_keys`), `temperature`, and `deepagents.enabled_tools` with fallbacks to `config.json`.   
+  - Replaced legacy `use_rag_checkbox`, `retrieval_mode_combo`, and `rag_model_combo` references with `lightrag_checkbox` and `config.json` keys (`use_rag`, `lightrag_retrieval_mode`, `rag_model`).   
+  - Updated `LGSwarmWidget` to load [ui_files/plugins/langgraph_swarm_plugin.ui](file:///home/leo/.pyvirtenvs/new_reactor/ui_files/plugins/langgraph_swarm_plugin.ui) via `uic.loadUi()` (with manual UI fallback) and persist configured swarm agents under `config["lgswarm_agents"]`.   
+  - Reconnected `send_btn.clicked` on plugin enable/disable so runtime toggling intercepts the Send button as well as `Ctrl+Enter`, and fixed newline/3-space markdown formatting in chat output and context history.   
+  - Updated walkthrough documentation in [documentation/plugins/langgraph_swarm_walkthrough.md](file:///home/leo/.pyvirtenvs/new_reactor/documentation/plugins/langgraph_swarm_walkthrough.md).   
+   
+### Changed   
+- **Reasoning Effort (`comboBoxReasoningEffort`) UI & Inference Integration**:   
+  - Updated [InferrancePresetsWidget_ui.py](file:///home/leo/.pyvirtenvs/new_reactor/InferrancePresetsWidget_ui.py), [ui_files/agent_manager.ui](file:///home/leo/.pyvirtenvs/new_reactor/ui_files/agent_manager.ui), and [agent_manager_ui.py](file:///home/leo/.pyvirtenvs/new_reactor/agent_manager_ui.py) to include the `Reasoning:` label and `comboBoxReasoningEffort` (`off`, `low`, `medium`, `high`, `max`) matching [ui_files/InferrancePresetsWidget.ui](file:///home/leo/.pyvirtenvs/new_reactor/ui_files/InferrancePresetsWidget.ui).   
+  - Updated [agent_manager.py](file:///home/leo/.pyvirtenvs/new_reactor/agent_manager.py), [settings.py](file:///home/leo/.pyvirtenvs/new_reactor/settings.py), and [config_manager.py](file:///home/leo/.pyvirtenvs/new_reactor/config_manager.py) to load, save, and synchronize `reasoning_effort` (defaulting to `"off"`) across agent configurations and inference presets.   
+  - Updated [mainwindow.py](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py), [generation_thread.py](file:///home/leo/.pyvirtenvs/new_reactor/generation_thread.py), [core_engine.py](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py), and [repl.py](file:///home/leo/.pyvirtenvs/new_reactor/repl.py) to propagate `reasoning_effort` through `GenerationThread`, display it in the chat status header, and pass it to `setup_llm()` (setting `chat_template_kwargs["enable_thinking"] = False` when `"off"`, or `chat_template_kwargs["reasoning_effort"]` otherwise).   
+- **Two-Step Router UI & Dedicated Step 1 Provider**:   
+  - Refactored [plugins/two_step_router_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/two_step_router_plugin.py) (`TwoStepRouterWidget`) to load directly from [ui_files/plugins/two_step_router_plugin.ui](file:///home/leo/.pyvirtenvs/new_reactor/ui_files/plugins/two_step_router_plugin.ui) via `uic.loadUi()`, keeping manual layout fallback intact.   
+  - Integrated `comboBoxProvider` into the plugin UI, populating it with configured endpoints from `saved_provider_urls` (alongside `(Current Provider)`), persisted in configuration under `two_step_provider`.   
+  - Updated `TwoStepRouterThread.run()` to route Step 1 classification requests through the designated provider's base URL and API key from `provider_keys`, enabling Step 1 routing to use a fast or dedicated model independent of Step 2 execution.   
+  - Updated walkthrough documentation in [documentation/plugins/two_step_router_walkthrough.md](file:///home/leo/.pyvirtenvs/new_reactor/documentation/plugins/two_step_router_walkthrough.md).   
+- **Styled `toolBoxPlugins` Page Titles**:   
+  - In [mainwindow.py](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py) (`MainWindow.__init__`), applied a declarative stylesheet to `self.ui.toolBoxPlugins` styling `QToolBox::tab` with a `#be90ce` background, normal font weight, and rounded borders.   
+  - Ensures all current and dynamically enabled plugin pages automatically highlight their page titles upon insertion without requiring individual plugin updates.   
+   
+## [Unreleased] - 2026-10-22   
+   
+### Changed   
+- **Enhanced `analyze_journal_logs` Tool**:   
+  - In [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py), connected the `query` argument to active log filtering via `journalctl -g` (PCRE regex search) with automatic fallback to keyword matching, rather than ignoring the query.   
+  - Added smart default flags (`-b -n 300`) to prevent bare queries from scanning months of historical boot logs.   
+  - Added safe string parsing (`shlex.split`) for `journalctl_args`, enabling agents to pass flags as either a list or a shell-style string without crashing subprocess execution.   
+  - Automatically replaced `-o json` with `-o short-iso` to prevent massive token bloat from internal systemd cursor hashes and metadata.   
+  - Updated docstring and examples to guide agents on using focused filters (`-p err`, `-u <service>`, `--since`).   
+  - Expanded test suite in [tests/test_journal.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_journal.py) covering basic execution, query filtering, string arguments, json sanitization, and default parameters.   
+   
+## [Unreleased] - 2026-10-21   
+   
+### Changed   
+- **Ask Question Plugin Multi-Line Text Edit**:   
+  - Updated [plugins/ask_question_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ask_question_plugin.py) to replace the single-line input dialog with `AskQuestionDialog`, featuring a multi-line `QPlainTextEdit` (`plainTextEditWidget`) for longer answers and `Ctrl+Enter` shortcut submission.   
+  - Updated walkthrough in [documentation/plugins/ask_question_walkthrough.md](file:///home/leo/.pyvirtenvs/new_reactor/documentation/plugins/ask_question_walkthrough.md).   
+- **Removed LM Studio Tab References in Main Window**:   
+  - Updated [mainwindow.py](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py) to account for the removal of `tab_lmstudio` and its child controls (`lmstudio_ip`, `lmstudio_port`, `lms_model`, `list_btn`, `load_btn`, `unload_btn`, `unload_all_btn`) from `mainwindow.ui`.   
+  - In `_call_lms()`, safely guarded access to `self.ui.lmstudio_ip` with a fallback to `self.config.get("lmstudio_url", "http://localhost:1234")`, preventing `AttributeError` runtime exceptions when interacting with local endpoints.   
+   
 ## [Unreleased] - 2026-10-20   
    
 ### Added   

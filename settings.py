@@ -205,6 +205,11 @@ class SettingsDialog(QWidget):
             else:
                 self.ui.max_output_label_4.setText(f"Max Output Tokens: {mt}")
 
+            if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                self.ui.comboBoxReasoningEffort.blockSignals(True)
+                self.ui.comboBoxReasoningEffort.setCurrentText(str(cfg.get("reasoning_effort", "off")))
+                self.ui.comboBoxReasoningEffort.blockSignals(False)
+
         # --- Stopstrings tab moved ---
 
         # --- Prompts tab ---
@@ -330,6 +335,8 @@ class SettingsDialog(QWidget):
             self.ui.repeat_penalty_slider.valueChanged.connect(self._update_slider_labels)
             if hasattr(self.ui, 'max_output_horizontalSlider'):
                 self.ui.max_output_horizontalSlider.valueChanged.connect(self._update_slider_labels)
+            if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                self.ui.comboBoxReasoningEffort.currentTextChanged.connect(self._update_slider_labels)
 
         # Sessions
         if hasattr(self.ui, 'pushButtonSessionsAdd'):
@@ -823,6 +830,8 @@ class SettingsDialog(QWidget):
         self.config["top_k"] = self.ui.top_k_slider.value()
         self.config["repeat_penalty"] = self.ui.repeat_penalty_slider.value() / 100.0
         self.config["max_tokens"] = val
+        if hasattr(self.ui, 'comboBoxReasoningEffort'):
+            self.config["reasoning_effort"] = self.ui.comboBoxReasoningEffort.currentText()
         self._push_save()
         self._sync_preset_combobox()
 
@@ -838,6 +847,8 @@ class SettingsDialog(QWidget):
             "repeat_penalty": self.ui.repeat_penalty_slider.value() / 100.0,
             "max_tokens": self.ui.max_output_horizontalSlider.value(),
         }
+        if hasattr(self.ui, 'comboBoxReasoningEffort'):
+            preset["reasoning_effort"] = self.ui.comboBoxReasoningEffort.currentText()
         if "inference_presets" not in self.config:
             self.config["inference_presets"] = {}
         self.config["inference_presets"][name] = preset

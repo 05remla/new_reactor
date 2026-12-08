@@ -607,6 +607,16 @@ Inference Parameters</string>
              </property>
             </widget>
            </item>
+           <item>
+            <widget class="QLabel" name="reasoning_label_4">
+             <property name="text">
+              <string>Reasoning:</string>
+             </property>
+             <property name="alignment">
+              <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+             </property>
+            </widget>
+           </item>
           </layout>
          </item>
          <item>
@@ -693,6 +703,41 @@ Inference Parameters</string>
              <property name="orientation">
               <enum>Qt::Horizontal</enum>
              </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QComboBox" name="comboBoxReasoningEffort">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <item>
+              <property name="text">
+               <string>off</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>low</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>medium</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>high</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>max</string>
+              </property>
+             </item>
             </widget>
            </item>
           </layout>

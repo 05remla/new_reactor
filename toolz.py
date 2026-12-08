@@ -523,72 +523,155 @@ def list_memory_namespaces():
         return f"Error reading memory namespaces: {e}"
 
 
-def analyze_journal_logs(query: str, journalctl_args: list[str] = None, start_chunk: int = 1, max_chunks: int = 5, **kwargs):
+def analyze_journal_logs(query: str = "", journalctl_args: list[str] = None, start_chunk: int = 1, max_chunks: int = 5, **kwargs):
     '''
         DESCRIPTION: 
-             A tool that runs journalctl and returns chunks of the raw output. 
-             It uses pagination to prevent reading too many logs at once.
-             CRITICAL: You MUST use `journalctl_args` to narrow the scope of the search 
-             (e.g., filtering by service, time, or priority) to minimize the data processed. 
-             Do not query raw unfiltered logs.
+             A tool that queries systemd journal logs (`journalctl`) and returns paginated output.
+             You can search for specific keywords or regex patterns using `query`, and/or provide
+             explicit `journalctl_args` to filter by service (-u), time (--since), priority (-p), or boot (-b).
+             If no arguments are provided, it defaults to the current boot's most recent logs.
 
         ARGS:
-            1. query: str = "Find any out of memory errors or failing services" (Used for reference)
-            2. journalctl_args: list = None (e.g. ['-b', '--since=yesterday', '-u', 'nginx'])
-            3. start_chunk: int = 1 (The chunk number to start processing from, 1-indexed)
-            4. max_chunks: int = 5 (The maximum number of chunks to process in this call)
-            
-        RETURNS:
-             A concatenated string of raw log lines for the requested chunks, followed by a system message indicating if there are more chunks.
+            1. query: str = "" (Optional keyword, phrase, or regex pattern to search for in log messages, e.g. "oom", "failed to start", "segfault", or "nginx")
+            2. journalctl_args: list[str] | str = None (Optional list or string of journalctl flags, e.g. ['-b', '-u', 'docker', '-p', 'err'] or "-b --since '1 hour ago'")
+            3. start_chunk: int = 1 (The chunk number to start reading from, 1-indexed)
+            4. max_chunks: int = 5 (The maximum number of chunks to return in this call, 500 lines per chunk)
 
-        EXAMPLES ARGS:
-            **For targeted debugging of a service's errors in the last hour:
-            journalctl_args = ['--since=-1 hour', '-u', 'my_service.service', '-p', 'err', '-o', 'json']
-            **For a general overview of warnings and errors from the current boot:
-            journalctl_args = ['-b', '-p', 'warning', '-o', 'json']
-            **For searching specific messages containing "failed" since yesterday:
-            journalctl_args = ['--since=yesterday', 'MESSAGE=failed', '-o', 'json']
+        RETURNS:
+             A formatted string of log lines for the requested chunks, followed by pagination info.
+
+        EXAMPLES:
+            - Find recent errors/failures across the current boot:
+              analyze_journal_logs(query="error|fail|panic", journalctl_args=['-b', '-p', 'err'])
+            - Check logs for a specific service in the last 2 hours:
+              analyze_journal_logs(journalctl_args=['-u', 'tailscaled', '--since=-2 hours'])
+            - Search for out of memory (OOM) killer events:
+              analyze_journal_logs(query="oom-killer|out of memory")
+            - Check the last 100 log lines from the current boot:
+              analyze_journal_logs(journalctl_args=['-b', '-n', '100'])
     '''
     import subprocess as sp
-    
+    import shlex
+    import re
+
     if journalctl_args is None and 'v__args' in kwargs:
         journalctl_args = kwargs.get('v__args')
-        
-    cmd_args = ['journalctl']
+
+    cmd_args = ['journalctl', '--no-pager']
+
+    parsed_args = []
     if journalctl_args:
         if isinstance(journalctl_args, list):
-            cmd_args.extend([str(a) for a in journalctl_args])
+            parsed_args = [str(a) for a in journalctl_args]
         elif isinstance(journalctl_args, str):
-            cmd_args.append(journalctl_args)
-            
+            try:
+                parsed_args = shlex.split(journalctl_args)
+            except Exception:
+                parsed_args = journalctl_args.split()
+
+    # If no flags provided at all, apply sensible defaults (current boot, last 300 lines)
+    if not parsed_args:
+        parsed_args = ['-b', '-n', '300']
+    else:
+        # If user did not specify boot, time or line limit, ensure we don't query entire disk history
+        has_time_limit = any(
+            arg in ('-b', '--boot', '-n', '--lines', '-r', '--reverse') or
+            arg.startswith(('--since', '--until', '-b=', '-n='))
+            for arg in parsed_args
+        )
+        if not has_time_limit:
+            # Add -b (current boot) to avoid pulling years of historical logs
+            parsed_args.insert(0, '-b')
+
+    # Remove -o json if passed by agent, replacing with -o short-iso for human/LLM readability
+    cleaned_args = []
+    i = 0
+    while i < len(parsed_args):
+        arg = parsed_args[i]
+        if arg in ('-o', '--output') and i + 1 < len(parsed_args) and parsed_args[i + 1] in ('json', 'json-pretty'):
+            cleaned_args.extend(['-o', 'short-iso'])
+            i += 2
+        elif arg.startswith(('-o=json', '--output=json')):
+            cleaned_args.append('-o=short-iso')
+            i += 1
+        else:
+            cleaned_args.append(arg)
+            i += 1
+
+    cmd_args.extend(cleaned_args)
+
+    # Check if a grep filter was already explicitly specified in journalctl_args
+    has_grep = any(arg in ('-g', '--grep') or arg.startswith(('-g=', '--grep=')) for arg in cmd_args)
+
+    search_pattern = ""
+    clean_query = str(query).strip() if query else ""
+    if clean_query and not has_grep:
+        # Strip common natural language prefixes like "check for", "find any", "search for"
+        stripped = re.sub(r'^(please\s+)?(check\s+for|find\s+(any\s+)?|search\s+for|look\s+for|show\s+(me\s+)?|get\s+(the\s+)?)\s+', '', clean_query, flags=re.IGNORECASE).strip()
+        if stripped:
+            search_pattern = stripped
+        else:
+            search_pattern = clean_query
+
+    # Try running with -g if search_pattern exists
+    attempt_args = list(cmd_args)
+    if search_pattern and not has_grep:
+        attempt_args.extend(['--case-sensitive=false', '-g', search_pattern])
+
     try:
-        proc = sp.run(cmd_args, capture_output=True, text=True)
-        if proc.returncode != 0:
-            return f"Command failed: {proc.stderr.strip()}"
-        output = proc.stdout.strip()
+        proc = sp.run(attempt_args, capture_output=True, text=True)
+        # If -g was added but returned exit code 1 (-- No entries --), check if fallback without -g has logs
+        if proc.returncode != 0 and search_pattern and not has_grep:
+            fallback_proc = sp.run(cmd_args, capture_output=True, text=True)
+            if fallback_proc.returncode == 0 and fallback_proc.stdout.strip():
+                # Raw logs exist, but pattern didn't match. Filter in Python or provide helpful note.
+                output = fallback_proc.stdout.strip()
+                raw_lines = output.splitlines()
+                keywords = [re.escape(w) for w in re.split(r'\s+|\|', search_pattern) if len(w) > 2]
+                if keywords:
+                    kw_regex = re.compile('|'.join(keywords), re.IGNORECASE)
+                    matched_lines = [line for line in raw_lines if kw_regex.search(line)]
+                    if matched_lines:
+                        output = f"[Note: Found {len(matched_lines)} lines containing keywords from '{search_pattern}']:\n" + "\n".join(matched_lines)
+                    else:
+                        output = f"[Note: No log lines directly matched query '{search_pattern}'. Displaying raw logs for {' '.join(cleaned_args)}]:\n" + output
+            else:
+                return f"No journalctl logs found matching pattern '{search_pattern}' with arguments: {' '.join(cleaned_args)}."
+        elif proc.returncode != 0:
+            err = proc.stderr.strip() or proc.stdout.strip()
+            if "No entries" in err or "-- No entries --" in err or not err:
+                return f"journalctl returned no logs for: {' '.join(attempt_args[1:])}"
+            return f"Command failed: {err}"
+        else:
+            output = proc.stdout.strip()
     except Exception as e:
         return f"Error executing journalctl: {str(e)}"
-        
+
     if not output:
-        return "journalctl returned no logs for the given arguments."
-        
+        return f"journalctl returned no logs for: {' '.join(attempt_args[1:])}"
+
     lines = output.splitlines()
-    chunk_size = 500  # Smaller chunk size since we return raw text
-    chunks = [lines[i:i + chunk_size] for i in range(0, len(lines), chunk_size)]
+    chunk_size = 500  # Chunk size
+    chunks = [lines[j:j + chunk_size] for j in range(0, len(lines), chunk_size)]
     total_chunks = len(chunks)
-    
+
+    if start_chunk < 1:
+        start_chunk = 1
+    if start_chunk > total_chunks:
+        return f"start_chunk ({start_chunk}) exceeds total available chunks ({total_chunks})."
+
     end_chunk = min(start_chunk - 1 + max_chunks, total_chunks)
     chunks_to_process = chunks[start_chunk - 1 : end_chunk]
-    
+
     result = []
-    for i, chunk in enumerate(chunks_to_process, start_chunk):
-        result.append(f"--- Chunk {i} ---\n" + "\n".join(chunk))
-        
+    for idx, chunk in enumerate(chunks_to_process, start_chunk):
+        result.append(f"--- Chunk {idx} (Lines {len(chunk)}) ---\n" + "\n".join(chunk))
+
     if end_chunk < total_chunks:
         result.append(f"\n--- SYSTEM MESSAGE ---\nReturned chunks {start_chunk} to {end_chunk} out of {total_chunks}. To read the next pages, call analyze_journal_logs again with start_chunk={end_chunk + 1}.")
     else:
         result.append(f"\n--- SYSTEM MESSAGE ---\nFinished returning all {total_chunks} chunks.")
-        
+
     return "\n\n".join(result)
 
 

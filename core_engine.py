@@ -272,11 +272,14 @@ def setup_llm(config, agent_cfg=None, overrides=None):
         enable_thinking = overrides.get("enable_thinking", inf.get("enable_thinking", config.get("enable_thinking", True)))
         chat_template_kwargs = {"enable_thinking": bool(enable_thinking)}
 
-        # Optional reasoning level (e.g. "low" / "medium" / "high"). Only models whose
+        # Optional reasoning level (e.g. "off" / "low" / "medium" / "high" / "max"). Only models whose
         # chat template reads `reasoning_effort` (gpt-oss, some Qwen variants) honor it.
-        reasoning_effort = overrides.get("reasoning_effort", inf.get("reasoning_effort", config.get("reasoning_effort")))
+        reasoning_effort = overrides.get("reasoning_effort") or inf.get("reasoning_effort") or config.get("reasoning_effort")
         if reasoning_effort:
-            chat_template_kwargs["reasoning_effort"] = str(reasoning_effort)
+            if str(reasoning_effort).lower() == "off":
+                chat_template_kwargs["enable_thinking"] = False
+            else:
+                chat_template_kwargs["reasoning_effort"] = str(reasoning_effort)
 
         llm_kwargs = {
             "model": model_name,
@@ -377,7 +380,7 @@ def build_system_prompt(
                 
             vault_context = pre_generation_retrieval(user_message)
             if vault_context and "No relevant context found" not in vault_context:
-                sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n{vault_context}\n(System Hint: The above are only partial snippets. If you need more details, use your memory tools (e.g., read_note or manage_memory) to read the full document.)\n============================\n"
+                sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n{vault_context}\n(System Hint: The above snippets are ALREADY stored in the Memory Vault. Use them to answer the user, and do NOT re-save, duplicate, or create new notes for facts already present above. If you need more details, use your memory tools (e.g., read_note or manage_memory) to read the full document.)\n============================\n"
                 if status_update_func:
                     status_update_func("[✅ Memory Vault context injected]   \n", False)
         except Exception as e:

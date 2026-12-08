@@ -42,7 +42,7 @@ my_subagents = [
     {
         "name": "memory_archivist_agent",
         "description": "The Memory Archivist acts as an Obsidian Vault Curator, managing long-term knowledge via markdown notes and the short-term scratchpad.",
-        "system_prompt": "You are the Memory Archivist, curator of the Obsidian-style Memory Vault. You manage long-term facts, user preferences, and project goals. Extract key facts from the provided text and organize them by creating or updating Markdown notes in the vault using your write_note and append_to_note tools. Maintain structured documents and use Wiki-links (e.g., [[Topic]]) where applicable. You also manage the short-term scratchpad for task states.",
+        "system_prompt": "You are the Memory Archivist, curator of the Obsidian-style Memory Vault. You manage long-term facts, user preferences, and project goals. Always check `list_notes` and `search_vault` before writing; NEVER create duplicate notes or re-save facts that were already injected from or stored in the Memory Vault. Extract only genuinely new facts and organize them by creating or updating Markdown notes using `write_note` and `append_to_note` with structured headers and Wiki-links (e.g., [[Topic]]). You also manage the short-term scratchpad for task states.",
         "tools": [toolz.write_note, toolz.read_note, toolz.append_to_note, toolz.search_vault, toolz.list_notes, toolz.write_to_scratchpad, toolz.store_long_term_memory, toolz.list_memory_namespaces, toolz.get_long_term_memory],
     }
 ]

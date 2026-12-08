@@ -95,6 +95,8 @@ class AgentManagerDialog(QWidget):
         self.ui.repeat_penalty_slider.valueChanged.connect(self._update_slider_labels)
         if hasattr(self.ui, 'max_output_horizontalSlider'):
             self.ui.max_output_horizontalSlider.valueChanged.connect(self._update_slider_labels)
+        if hasattr(self.ui, 'comboBoxReasoningEffort'):
+            self.ui.comboBoxReasoningEffort.currentTextChanged.connect(self._update_slider_labels)
             
         # Prompts
         if hasattr(self.ui, 'listWidgetPrompts'):
@@ -160,6 +162,8 @@ class AgentManagerDialog(QWidget):
             self.ui.repeat_penalty_slider.valueChanged.connect(self._save_agent)
         if hasattr(self.ui, 'max_output_horizontalSlider'):
             self.ui.max_output_horizontalSlider.valueChanged.connect(self._save_agent)
+        if hasattr(self.ui, 'comboBoxReasoningEffort'):
+            self.ui.comboBoxReasoningEffort.currentTextChanged.connect(self._save_agent)
         if hasattr(self.ui, 'checkBoxMaxToolCalls'):
             self.ui.checkBoxMaxToolCalls.stateChanged.connect(self._save_agent)
         if hasattr(self.ui, 'spin_max_tools'):
@@ -325,6 +329,8 @@ class AgentManagerDialog(QWidget):
             inf["repeat_penalty"] = self.ui.repeat_penalty_slider.value() / 100.0
             if hasattr(self.ui, 'max_output_horizontalSlider'):
                 inf["max_tokens"] = self.ui.max_output_horizontalSlider.value()
+            if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                inf["reasoning_effort"] = self.ui.comboBoxReasoningEffort.currentText()
         agent_cfg["inference_params"] = inf
         
         # Max tool calls
@@ -475,6 +481,10 @@ class AgentManagerDialog(QWidget):
                 self.ui.repeat_penalty_slider.setValue(int(inf.get("repeat_penalty", 1.1) * 100))
                 if hasattr(self.ui, 'max_output_horizontalSlider'):
                     self.ui.max_output_horizontalSlider.setValue(inf.get("max_tokens", 0))
+                if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                    self.ui.comboBoxReasoningEffort.blockSignals(True)
+                    self.ui.comboBoxReasoningEffort.setCurrentText(str(inf.get("reasoning_effort", self.config.get("reasoning_effort", "off"))))
+                    self.ui.comboBoxReasoningEffort.blockSignals(False)
                 self._update_slider_labels()
 
             # Stopstrings
@@ -644,12 +654,11 @@ class AgentManagerDialog(QWidget):
             return
 
         if not hasattr(self, "current_agent_name"): return
-        agent_cfg = self.cfg_mgr.get_agent_config(self.current_agent_name)
-        api_base = agent_cfg.get("provider_url", self.config.get("api_base", "http://localhost:1234/v1"))
-        print(api_base)
-        api_key = self.config.get('provider_keys')[api_base]
-        print(api_key)
-        headers = {"Authorization": f"Bearer {api_key}"}
+        agent_cfg = self.cfg_mgr.get_agent_config(self.current_agent_name) or {}
+        api_base = agent_cfg.get("provider_url") or self.config.get("api_base", "http://localhost:1234/v1")
+        provider_keys = self.config.get("provider_keys") or {}
+        api_key = (provider_keys.get(api_base) or "").strip()
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         
         import requests, json
         # if "api.openai.com" in api_base:
@@ -728,6 +737,8 @@ class AgentManagerDialog(QWidget):
                 "repeat_penalty": self.ui.repeat_penalty_slider.value() / 100.0,
                 "max_tokens": self.ui.max_output_horizontalSlider.value() if hasattr(self.ui, 'max_output_horizontalSlider') else 0
             }
+            if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                inf["reasoning_effort"] = self.ui.comboBoxReasoningEffort.currentText()
 
         presets = self.config.get("inference_presets", {})
         
@@ -770,6 +781,8 @@ class AgentManagerDialog(QWidget):
                 self.ui.repeat_penalty_slider.setValue(int(inf.get("repeat_penalty", 1.1) * 100))
                 if hasattr(self.ui, 'max_output_horizontalSlider'):
                     self.ui.max_output_horizontalSlider.setValue(inf.get("max_tokens", 0))
+                if hasattr(self.ui, 'comboBoxReasoningEffort') and "reasoning_effort" in inf:
+                    self.ui.comboBoxReasoningEffort.setCurrentText(str(inf["reasoning_effort"]))
                 self._update_slider_labels()
         finally:
             self._is_loading = False
@@ -788,6 +801,8 @@ class AgentManagerDialog(QWidget):
                 inf["repeat_penalty"] = self.ui.repeat_penalty_slider.value() / 100.0
                 if hasattr(self.ui, 'max_output_horizontalSlider'):
                     inf["max_tokens"] = self.ui.max_output_horizontalSlider.value()
+                if hasattr(self.ui, 'comboBoxReasoningEffort'):
+                    inf["reasoning_effort"] = self.ui.comboBoxReasoningEffort.currentText()
             
             presets = self.config.setdefault("inference_presets", {})
             presets[name] = inf

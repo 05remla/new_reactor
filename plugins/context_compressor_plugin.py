@@ -6,9 +6,14 @@ a dynamic settings tab and advanced configuration options for context compressio
 """
 
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QCheckBox, QSpinBox, QComboBox, QTextEdit, QPushButton, QLabel, QHBoxLayout
+from PyQt5.QtCore import QObject, pyqtSignal
 import threading
 import requests
 import json
+
+
+class _CompressorNotifier(QObject):
+    error_signal = pyqtSignal(str)
 
 PLUGIN_META = {
     "name": "Context Compressor",
@@ -36,17 +41,28 @@ def plugin_compressor_hook(main_window, full_response=None, force=False):
     print(f"[ContextCompressorPlugin] threshold={threshold}, keep_last={keep_last}, msg_len={len(main_window.messages)}")
     
     if force or len(main_window.messages) > threshold:
+        num_to_compress = len(main_window.messages) - keep_last
+        if num_to_compress < 1:
+            msg = f"Nothing to compress (keep_last={keep_last} >= {len(main_window.messages)} messages)"
+            print(f"[ContextCompressorPlugin] {msg}")
+            if force and hasattr(main_window, 'statusBar'):
+                main_window.statusBar().showMessage(msg, 5000)
+            return
+
+        if force and hasattr(main_window, 'statusBar'):
+            main_window.statusBar().showMessage("Compressing active context...", 10000)
+
         print("[ContextCompressorPlugin] Condition met. Starting worker thread...")
         def worker():
             if not force and len(main_window.messages) <= threshold: return
             
             # Keep the last N messages verbatim; compress everything before them
-            num_to_compress = len(main_window.messages) - keep_last
-            if num_to_compress < 1:
+            curr_num = len(main_window.messages) - keep_last
+            if curr_num < 1:
                 print(f"[ContextCompressorPlugin] Nothing to compress (keep_last={keep_last} >= {len(main_window.messages)} messages)")
                 return
-            msgs_to_compress = main_window.messages[:num_to_compress]
-            rest = main_window.messages[num_to_compress:]
+            msgs_to_compress = main_window.messages[:curr_num]
+            rest = main_window.messages[curr_num:]
             
             text_to_compress = "\n".join([f"{m.get('role', 'unknown')}: {m.get('content', '')}" for m in msgs_to_compress])
             
@@ -65,21 +81,36 @@ def plugin_compressor_hook(main_window, full_response=None, force=False):
             except Exception:
                 agent_cfg = {}
                 
-            api_base = agent_cfg.get("provider_url") or main_window.config.get("api_base", "https://api.openai.com/v1")
-            if api_base.endswith("/"): api_base = api_base[:-1]
+            raw_api_base = agent_cfg.get("provider_url") or main_window.config.get("api_base", "https://api.openai.com/v1")
+            api_base = raw_api_base.rstrip("/")
             url = f"{api_base}/chat/completions"
             
             model_name = agent_cfg.get("model_name", agent_cfg.get("model", main_window.config.get("model", "gpt-4o")))
-            api_key = main_window.config.get("api_key", "")
+            provider_keys = main_window.config.get("provider_keys", {}) or {}
+            api_key = (
+                agent_cfg.get("api_key")
+                or provider_keys.get(raw_api_base)
+                or provider_keys.get(api_base)
+                or provider_keys.get(f"{api_base}/")
+                or main_window.config.get("api_key", "")
+            )
+            if isinstance(api_key, str):
+                api_key = api_key.strip()
             
             payload = {
                 "model": model_name,
                 "messages": [{"role": "user", "content": prompt}]
             }
-            headers = {"Authorization": f"Bearer {api_key}"}
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             
+            def report_error(err_msg):
+                print(err_msg)
+                notifier = getattr(main_window, '_compressor_notifier', None)
+                if notifier is not None:
+                    notifier.error_signal.emit(err_msg)
+
             try:
-                resp = requests.post(url, json=payload, headers=headers)
+                resp = requests.post(url, json=payload, headers=headers, timeout=120)
                 if resp.status_code == 200:
                     resp_json = resp.json()
                     if "choices" in resp_json and len(resp_json["choices"]) > 0:
@@ -88,11 +119,11 @@ def plugin_compressor_hook(main_window, full_response=None, force=False):
                         main_window.messages = [new_sys_msg] + rest
                         main_window.context_compressed_signal.emit()
                     else:
-                        print(f"Compressor error: No 'choices' in response. {resp_json}")
+                        report_error(f"Compressor error: No 'choices' in response. {resp_json}")
                 else:
-                    print(f"Compressor HTTP error {resp.status_code}: {resp.text}")
+                    report_error(f"Compressor HTTP error {resp.status_code}: {resp.text}")
             except Exception as e:
-                print(f"Compressor Exception: {e}")
+                report_error(f"Compressor Exception: {e}")
                 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -101,6 +132,16 @@ def enable_plugin(main_window):
     if getattr(main_window, '_context_compressor_installed', False):
         return
     main_window._context_compressor_installed = True
+
+    if not hasattr(main_window, '_compressor_notifier'):
+        notifier = _CompressorNotifier(main_window)
+        def _on_error(msg):
+            if hasattr(main_window, 'statusBar'):
+                main_window.statusBar().showMessage(msg, 8000)
+            if hasattr(main_window, 'write_to_chat'):
+                main_window.write_to_chat(f"<br><span style='color:#e74c3c;'><i>🤖 [{msg}]</i></span><br>", is_new_message=True)
+        notifier.error_signal.connect(_on_error)
+        main_window._compressor_notifier = notifier
 
     # 1. Register auto-compression hook
     # Attach wrapper to main_window so we can unregister it later
@@ -225,5 +266,9 @@ def disable_plugin(main_window):
                 main_window.ui.tabs.removeTab(idx)
         main_window._context_compressor_tab.deleteLater()
         del main_window._context_compressor_tab
+
+    if hasattr(main_window, '_compressor_notifier'):
+        main_window._compressor_notifier.deleteLater()
+        del main_window._compressor_notifier
 
     main_window._context_compressor_installed = False

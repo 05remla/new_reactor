@@ -38,7 +38,7 @@ def enable_plugin(main_window):
 
         main_window._is_archiving = True
 
-        main_window.archivist_thread = ArchivistThread(main_window.messages, main_window.config, cfg_mgr=main_window.config_manager)
+        main_window.archivist_thread = ArchivistThread(list(main_window.messages), main_window.config, cfg_mgr=main_window.config_manager)
 
         def handle_finished(result):
             main_window._is_archiving = False
@@ -53,6 +53,8 @@ def enable_plugin(main_window):
         def handle_error(err):
             main_window._is_archiving = False
             print(f"Archivist Error: {err}")
+            if hasattr(main_window, 'statusBar'):
+                main_window.statusBar().showMessage(f"Auto-Archivist error: {err}", 8000)
 
         def handle_status(msg):
             pass

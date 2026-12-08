@@ -62,6 +62,12 @@ def test_reasoning_effort_agent_overrides_config():
     assert llm.extra_body["chat_template_kwargs"]["reasoning_effort"] == "low"
 
 
+def test_reasoning_effort_off_disables_thinking():
+    llm = _make_llm(reasoning_effort="off")
+    assert llm.extra_body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "reasoning_effort" not in llm.extra_body["chat_template_kwargs"]
+
+
 def test_stream_chunk_reasoning_content():
     llm = _make_llm()
     gen = llm._convert_chunk_to_generation_chunk(_chunk({"role": "assistant", "content": None, "reasoning_content": "Let me think"}), AIMessageChunk, {})

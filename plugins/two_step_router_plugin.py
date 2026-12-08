@@ -3,8 +3,9 @@ import json
 import re
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QListWidget, QLineEdit, 
-                             QLabel, QCheckBox, QTextEdit, QDialog, QDialogButtonBox)
+                             QLabel, QCheckBox, QTextEdit, QComboBox, QDialog, QDialogButtonBox)
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5 import uic
 
 PLUGIN_META = {
     "name": "Two-Step Router",
@@ -27,28 +28,85 @@ class TwoStepRouterWidget(QWidget):
         self.setup_ui()
         
     def setup_ui(self):
-        layout = QVBoxLayout()
+        ui_path = os.path.join(getattr(self.main_window, 'app_dir', os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ui_files", "plugins", "two_step_router_plugin.ui")
+        if not os.path.exists(ui_path):
+            ui_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui_files", "plugins", "two_step_router_plugin.ui")
+
+        if os.path.exists(ui_path):
+            uic.loadUi(ui_path, self)
+        else:
+            self._setup_manual_ui()
+
+        # Connect and populate widgets
+        if hasattr(self, 'enable_checkbox'):
+            self.enable_checkbox.setStyleSheet("font-weight: bold; color: #3498db;")
+            self.enable_checkbox.toggled.connect(self.on_enable_toggled)
+
+        if hasattr(self, 'alter_msg_checkbox'):
+            self.alter_msg_checkbox.setChecked(self.main_window.config.get("two_step_alter_msg", False))
+            self.alter_msg_checkbox.toggled.connect(self.save_config)
+
+        if hasattr(self, 'comboBoxProvider'):
+            self.comboBoxProvider.blockSignals(True)
+            self.comboBoxProvider.clear()
+            self.comboBoxProvider.addItem("(Current Provider)")
+            saved_providers = self.main_window.config.get("saved_provider_urls", [])
+            for p in saved_providers:
+                if p and p not in ("(Current Provider)",):
+                    self.comboBoxProvider.addItem(p)
+            current_prov = self.main_window.config.get("two_step_provider", "(Current Provider)")
+            idx = self.comboBoxProvider.findText(current_prov)
+            if idx >= 0:
+                self.comboBoxProvider.setCurrentIndex(idx)
+            self.comboBoxProvider.blockSignals(False)
+            self.comboBoxProvider.currentTextChanged.connect(self.save_config)
+
+        if hasattr(self, 'router_prompt_input'):
+            self.router_prompt_input.setMaximumHeight(80)
+            self.router_prompt_input.setPlainText(self.main_window.config.get("two_step_router_prompt", DEFAULT_ROUTER_PROMPT))
+            self.router_prompt_input.textChanged.connect(self.save_config)
+
+        if hasattr(self, 'agent_list'):
+            self.agent_list.currentRowChanged.connect(self.on_agent_selected)
+
+        if hasattr(self, 'prompt_list'):
+            self.prompt_list.setMaximumHeight(100)
+            self.prompt_list.clear()
+            prompts_dir = getattr(self.main_window, 'prompts_dir', '')
+            if os.path.exists(prompts_dir):
+                for f in os.listdir(prompts_dir):
+                    if f.endswith(('.md', '.txt')):
+                        self.prompt_list.addItem(f)
+
+        if hasattr(self, 'add_btn'):
+            self.add_btn.clicked.connect(self.add_or_update_agent)
+
+        if hasattr(self, 'remove_btn'):
+            self.remove_btn.clicked.connect(self.remove_agent)
+
+        self.load_agents()
+
+    def _setup_manual_ui(self):
+        layout = QVBoxLayout(self)
         
         self.enable_checkbox = QCheckBox("Enable Two-Step Routing")
-        self.enable_checkbox.setStyleSheet("font-weight: bold; color: #3498db;")
-        self.enable_checkbox.toggled.connect(self.on_enable_toggled)
         layout.addWidget(self.enable_checkbox)
         
         self.alter_msg_checkbox = QCheckBox("Allow Step 1 to alter the user's message before handoff")
-        self.alter_msg_checkbox.setChecked(self.main_window.config.get("two_step_alter_msg", False))
-        self.alter_msg_checkbox.toggled.connect(self.save_config)
         layout.addWidget(self.alter_msg_checkbox)
+
+        h_layout = QHBoxLayout()
+        h_layout.addWidget(QLabel("provider: "))
+        self.comboBoxProvider = QComboBox()
+        h_layout.addWidget(self.comboBoxProvider)
+        layout.addLayout(h_layout)
 
         layout.addWidget(QLabel("Step 1 Routing Prompt:"))
         self.router_prompt_input = QTextEdit()
-        self.router_prompt_input.setMaximumHeight(80)
-        self.router_prompt_input.setPlainText(self.main_window.config.get("two_step_router_prompt", DEFAULT_ROUTER_PROMPT))
-        self.router_prompt_input.textChanged.connect(self.save_config)
         layout.addWidget(self.router_prompt_input)
         
         layout.addWidget(QLabel("Available Agents for Step 2:"))
         self.agent_list = QListWidget()
-        self.agent_list.currentRowChanged.connect(self.on_agent_selected)
         layout.addWidget(self.agent_list)
         
         self.name_input = QLineEdit()
@@ -56,30 +114,22 @@ class TwoStepRouterWidget(QWidget):
         layout.addWidget(self.name_input)
         
         self.prompt_list = QListWidget()
-        self.prompt_list.setMaximumHeight(100)
-        prompts_dir = getattr(self.main_window, 'prompts_dir', '')
-        if os.path.exists(prompts_dir):
-            for f in os.listdir(prompts_dir):
-                if f.endswith(('.md', '.txt')):
-                    self.prompt_list.addItem(f)
         layout.addWidget(self.prompt_list)
         
         btn_layout = QHBoxLayout()
-        add_btn = QPushButton("Add / Update Agent")
-        add_btn.clicked.connect(self.add_or_update_agent)
-        remove_btn = QPushButton("Remove Selected")
-        remove_btn.clicked.connect(self.remove_agent)
-        
-        btn_layout.addWidget(add_btn)
-        btn_layout.addWidget(remove_btn)
+        self.add_btn = QPushButton("Add / Update Agent")
+        self.remove_btn = QPushButton("Remove Selected")
+        btn_layout.addWidget(self.add_btn)
+        btn_layout.addWidget(self.remove_btn)
         layout.addLayout(btn_layout)
-        
-        self.setLayout(layout)
-        self.load_agents()
 
     def save_config(self):
-        self.main_window.config["two_step_alter_msg"] = self.alter_msg_checkbox.isChecked()
-        self.main_window.config["two_step_router_prompt"] = self.router_prompt_input.toPlainText().strip()
+        if hasattr(self, 'alter_msg_checkbox'):
+            self.main_window.config["two_step_alter_msg"] = self.alter_msg_checkbox.isChecked()
+        if hasattr(self, 'router_prompt_input'):
+            self.main_window.config["two_step_router_prompt"] = self.router_prompt_input.toPlainText().strip()
+        if hasattr(self, 'comboBoxProvider'):
+            self.main_window.config["two_step_provider"] = self.comboBoxProvider.currentText().strip()
         self.save_agents()
 
     def save_agents(self):
@@ -214,9 +264,19 @@ class TwoStepRouterThread(QThread):
             from langchain_core.messages import HumanMessage, SystemMessage
             
             api_base = self.mw.config.get("api_base", "")
+            api_key = self.mw.config.get("api_key", "")
+            
+            if self.plugin_ui and hasattr(self.plugin_ui, 'comboBoxProvider'):
+                selected_provider = self.plugin_ui.comboBoxProvider.currentText().strip()
+                if selected_provider and selected_provider not in ("(Current Provider)", "(Default)"):
+                    api_base = selected_provider
+                    saved_key = self.mw.config.get("provider_keys", {}).get(selected_provider, "")
+                    if saved_key:
+                        api_key = saved_key
+
             model_name = self.mw.ui.model_combo.currentText().strip() if hasattr(self.mw.ui, 'model_combo') else self.mw.config.get("model", "")
             # Use a low temp for the router to ensure stable JSON extraction
-            llm = ChatOpenAI(base_url=api_base, api_key=self.mw.config.get("api_key", ""), model=model_name, temperature=0.1)
+            llm = ChatOpenAI(base_url=api_base, api_key=api_key, model=model_name, temperature=0.1)
             
             alter_msg = self.plugin_ui.alter_msg_checkbox.isChecked()
             base_prompt = self.plugin_ui.router_prompt_input.toPlainText().strip()

@@ -63,7 +63,7 @@ class ArchivistThread(QThread):
                 if agent_cfg:
                     model_name = agent_cfg.get("model_name", agent_cfg.get("model", model_name))
                     api_base = agent_cfg.get("provider_url", api_base)
-                    api_key = agent_cfg.get("api_key", api_key)
+                    api_key = agent_cfg.get("api_key") or self.config.get("provider_keys", {}).get(api_base) or api_key
 
             # Fix for empty base_url breaking ChatOpenAI
             if api_base == "":

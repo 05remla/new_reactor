@@ -36,7 +36,7 @@ class ConfigManager:
             "google_models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.0-flash", "gemini-3.0-pro", "gemini-3.1-pro"],
             "rag_model": "llama3",
             "saved_rag_models": ["llama3", "mistral", "phi3", "gpt-4o", "gpt-3.5-turbo"],
-            "temperature": 0.7, "top_p": 1.0, "min_p": 0.05, "top_k": 40, "repeat_penalty": 1.1, "max_tokens": 0,
+            "temperature": 0.7, "top_p": 1.0, "min_p": 0.05, "top_k": 40, "repeat_penalty": 1.1, "max_tokens": 0, "reasoning_effort": "off",
             "selected_prompt": "default.md",
             "use_rag": False, "lightrag_url": "http://localhost:9621", "lightrag_api_key": "",
             "retrieval_mode": "hybrid",

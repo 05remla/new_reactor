@@ -25,7 +25,7 @@ class GenerationThread(QThread):
     error_occurred = pyqtSignal(str)
     todos_updated = pyqtSignal(list)
 
-    def __init__(self, model, sys_prompt, messages, config, rag_config, temp, top_p, min_p, top_k, repeat_penalty, max_tokens=None, session_file=None, cfg_mgr=None, staged_files=None, hook_executor=None):
+    def __init__(self, model, sys_prompt, messages, config, rag_config, temp, top_p, min_p, top_k, repeat_penalty, max_tokens=None, session_file=None, cfg_mgr=None, staged_files=None, hook_executor=None, reasoning_effort=None):
         super().__init__()
         self.model = model
         # is sysprompt dynamic???
@@ -40,6 +40,7 @@ class GenerationThread(QThread):
         self.top_k = top_k
         self.repeat_penalty = repeat_penalty
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort if reasoning_effort is not None else config.get("reasoning_effort")
         self.session_file = session_file
         self.cancel_flag = False
         self.hook_executor = hook_executor
@@ -61,6 +62,7 @@ class GenerationThread(QThread):
             self.top_k = inf.get("top_k", self.top_k)
             self.repeat_penalty = inf.get("repeat_penalty", self.repeat_penalty)
             self.max_tokens = inf.get("max_tokens", self.max_tokens)
+            self.reasoning_effort = inf.get("reasoning_effort", self.reasoning_effort)
             
             # Load the system prompt from the agent's specified file
             prompt_file = self.agent_cfg.get("system_prompt_file", "default.md")
@@ -133,7 +135,8 @@ class GenerationThread(QThread):
                 api_base = self.config.get("api_base", "https://api.openai.com/v1")
 
             header_line1 = f"{prompt_file_name} on {actual_model}"
-            header_line2 = f"[temp: {temp_str}, top_k: {self.top_k}, top_p: {top_p_str}, min_p: {min_p_str}, repeat_p: {repeat_p_str}, endpoint: {api_base}]"
+            reasoning_str = f", reasoning: {self.reasoning_effort}" if self.reasoning_effort else ""
+            header_line2 = f"[temp: {temp_str}, top_k: {self.top_k}, top_p: {top_p_str}, min_p: {min_p_str}, repeat_p: {repeat_p_str}{reasoning_str}, endpoint: {api_base}]"
             
             details_html = (
                 f"🤖 <details style='color:#7f8c8d; font-style:italic; margin-bottom:10px; display:inline-block;'>"
@@ -176,6 +179,8 @@ class GenerationThread(QThread):
                 "repeat_penalty": self.repeat_penalty,
                 "max_tokens": self.max_tokens,
             }
+            if self.reasoning_effort:
+                overrides["reasoning_effort"] = self.reasoning_effort
             llm = core_engine.setup_llm(self.config, self.agent_cfg, overrides)
 
             # Build History for LangChain 
