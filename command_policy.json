@@ -1,0 +1,25 @@
+{
+    "mode": "whitelist",
+    "allow_shell_operators": false,
+    "whitelist": [
+        "ls",
+        "pwd",
+        "pytest",
+        "git status",
+        "git diff",
+        "git log",
+        "python3 -m py_compile"
+    ],
+    "blacklist": [
+        "rm",
+        "dd",
+        "mkfs",
+        "shutdown",
+        "reboot",
+        "sudo",
+        "chmod",
+        "chown",
+        "curl",
+        "wget"
+    ]
+}

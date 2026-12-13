@@ -303,16 +303,29 @@ def setup_llm(config, agent_cfg=None, overrides=None):
 
     return wrap_llm_to_clean_null_messages(llm, config)
 
+MEMORY_VAULT_TOOLS = {
+    "read_note",
+    "write_note",
+    "append_to_note",
+    "search_vault",
+    "list_notes",
+    "manage_memory",
+}
+
 def get_tools(config, agent_cfg=None, cancel_flag_func=None):
     if agent_cfg is None:
         agent_cfg = {}
+    config = config or {}
         
     da_cfg = agent_cfg.get("deepagents", {})
     enabled_tools_config = da_cfg.get("enabled_tools", config.get("da_enabled_tools", []))
+    use_vault = config.get("use_memory_vault", True)
     funcs = dict(inspect.getmembers(toolz, inspect.isfunction))
     tools = []
     
     for tool_name in enabled_tools_config:
+        if not use_vault and tool_name in MEMORY_VAULT_TOOLS:
+            continue
         if tool_name in funcs:
             tools.append(funcs[tool_name])
 
@@ -366,25 +379,26 @@ def build_system_prompt(
             if debug_mode:
                 sys_prompt += f"\n\n--- SCRATCHPAD DATA ---\n[Scratchpad Data Simulated]\n"
 
-    if debug_mode:
-        sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n[Memory Vault Context Simulated]\n============================\n"
-    elif user_message:
-        try:
-            memory_tree_path = os.path.join(app_dir, "memory-tree")
-            if memory_tree_path not in sys.path:
-                sys.path.append(memory_tree_path)
-            from memory_tree.agent import pre_generation_retrieval
-            
-            if status_update_func:
-                status_update_func("[🧠 Searching Memory Vault...]   \n", False)
+    if (config or {}).get("use_memory_vault", True):
+        if debug_mode:
+            sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n[Memory Vault Context Simulated]\n============================\n"
+        elif user_message:
+            try:
+                memory_tree_path = os.path.join(app_dir, "memory-tree")
+                if memory_tree_path not in sys.path:
+                    sys.path.append(memory_tree_path)
+                from memory_tree.agent import pre_generation_retrieval
                 
-            vault_context = pre_generation_retrieval(user_message)
-            if vault_context and "No relevant context found" not in vault_context:
-                sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n{vault_context}\n(System Hint: The above snippets are ALREADY stored in the Memory Vault. Use them to answer the user, and do NOT re-save, duplicate, or create new notes for facts already present above. If you need more details, use your memory tools (e.g., read_note or manage_memory) to read the full document.)\n============================\n"
                 if status_update_func:
-                    status_update_func("[✅ Memory Vault context injected]   \n", False)
-        except Exception as e:
-            print(f"Failed to retrieve memory vault context: {e}", file=sys.stderr)
+                    status_update_func("[🧠 Searching Memory Vault...]   \n", False)
+                    
+                vault_context = pre_generation_retrieval(user_message)
+                if vault_context and "No relevant context found" not in vault_context:
+                    sys_prompt += f"\n\n=== MEMORY VAULT CONTEXT ===\n{vault_context}\n(System Hint: The above snippets are ALREADY stored in the Memory Vault. Use them to answer the user, and do NOT re-save, duplicate, or create new notes for facts already present above. If you need more details, use your memory tools (e.g., read_note or manage_memory) to read the full document.)\n============================\n"
+                    if status_update_func:
+                        status_update_func("[✅ Memory Vault context injected]   \n", False)
+            except Exception as e:
+                print(f"Failed to retrieve memory vault context: {e}", file=sys.stderr)
 
     rag_config = rag_config or {}
     if rag_config.get("use_rag"):
@@ -571,16 +585,62 @@ def setup_deep_agent(llm, tools, sys_prompt, config, agent_cfg=None, app_dir="."
         deepagents.middleware.patch_tool_calls.PatchToolCallsMiddleware.before_agent = deepagents.middleware.patch_tool_calls.PatchToolCallsMiddleware._original_before_agent
 
     import deepagents.middleware.subagents
+    import deepagents.middleware.filesystem
+    from langchain.agents.middleware import TodoListMiddleware
+
+    excluded = set(da_cfg.get("excluded_tools", []))
+
     if not hasattr(deepagents.middleware.subagents.SubAgentMiddleware, "_original_init"):
         deepagents.middleware.subagents.SubAgentMiddleware._original_init = deepagents.middleware.subagents.SubAgentMiddleware.__init__
+    if not hasattr(deepagents.middleware.filesystem.FilesystemMiddleware, "_original_init"):
+        deepagents.middleware.filesystem.FilesystemMiddleware._original_init = deepagents.middleware.filesystem.FilesystemMiddleware.__init__
+    if not hasattr(TodoListMiddleware, "_original_init"):
+        TodoListMiddleware._original_init = TodoListMiddleware.__init__
+    if not hasattr(TodoListMiddleware, "_original_wrap_model_call"):
+        TodoListMiddleware._original_wrap_model_call = TodoListMiddleware.wrap_model_call
+        TodoListMiddleware._original_awrap_model_call = TodoListMiddleware.awrap_model_call
+
+        def _guarded_todo_wrap(self, request, handler):
+            if not getattr(self, "tools", None):
+                return handler(request)
+            return TodoListMiddleware._original_wrap_model_call(self, request, handler)
+
+        async def _guarded_todo_awrap(self, request, handler):
+            if not getattr(self, "tools", None):
+                return await handler(request)
+            return await TodoListMiddleware._original_awrap_model_call(self, request, handler)
+
+        TodoListMiddleware.wrap_model_call = _guarded_todo_wrap
+        TodoListMiddleware.awrap_model_call = _guarded_todo_awrap
 
     def custom_subagent_init(self, *args, **kwargs):
+        if "task" in excluded:
+            super(deepagents.middleware.subagents.SubAgentMiddleware, self).__init__()
+            self.system_prompt = None
+            self.tools = []
+            return
         if da_cfg.get("disable_general_purpose", False):
             if "subagents" in kwargs and kwargs["subagents"]:
                 kwargs["subagents"] = [s for s in kwargs["subagents"] if s.get("name") != "general-purpose"]
+            if not kwargs.get("subagents"):
+                super(deepagents.middleware.subagents.SubAgentMiddleware, self).__init__()
+                self.system_prompt = None
+                self.tools = []
+                return
         deepagents.middleware.subagents.SubAgentMiddleware._original_init(self, *args, **kwargs)
 
-    deepagents.middleware.subagents.SubAgentMiddleware.__init__ = custom_subagent_init
+    def custom_fs_init(self, *args, **kwargs):
+        deepagents.middleware.filesystem.FilesystemMiddleware._original_init(self, *args, **kwargs)
+        if excluded:
+            self.tools = [t for t in self.tools if getattr(t, "name", None) not in excluded]
+            if not self.tools:
+                self._custom_system_prompt = ""
+
+    def custom_todo_init(self, *args, **kwargs):
+        TodoListMiddleware._original_init(self, *args, **kwargs)
+        if "write_todos" in excluded:
+            self.tools = []
+            self.system_prompt = ""
 
     memory_sources = [os.path.join(da_root_dir, "AGENTS.md"), os.path.join(da_root_dir, "memory_store.json")] if da_cfg.get("enable_middleware_memory", True) else None
     skills_sources = [os.path.join(da_root_dir, 'skills/')] if da_cfg.get("enable_middleware_skills", True) else None
@@ -589,27 +649,23 @@ def setup_deep_agent(llm, tools, sys_prompt, config, agent_cfg=None, app_dir="."
     conn = sqlite3.connect(db_path, check_same_thread=False)
     checkpointer = SqliteSaver(conn)
 
+    deepagents.middleware.subagents.SubAgentMiddleware.__init__ = custom_subagent_init
+    deepagents.middleware.filesystem.FilesystemMiddleware.__init__ = custom_fs_init
+    TodoListMiddleware.__init__ = custom_todo_init
     try:
-        from deepagents import HarnessProfile, register_harness_profile
-        excluded = da_cfg.get("excluded_tools", [])
-        if excluded:
-            model_name = getattr(llm, "model_name", None) or getattr(llm, "model", "default_model")
-            register_harness_profile(
-                model_name,
-                HarnessProfile(excluded_tools=frozenset(excluded))
-            )
-    except ImportError:
-        pass
-
-    agent = create_deep_agent(
-        model=llm,
-        backend=backend,
-        memory=memory_sources,
-        system_prompt=sys_prompt,
-        tools=tools,
-        skills=skills_sources,
-        subagents=final_subagents,
-        checkpointer=checkpointer
-    )
+        agent = create_deep_agent(
+            model=llm,
+            backend=backend,
+            memory=memory_sources,
+            system_prompt=sys_prompt,
+            tools=tools,
+            skills=skills_sources,
+            subagents=final_subagents,
+            checkpointer=checkpointer
+        )
+    finally:
+        deepagents.middleware.subagents.SubAgentMiddleware.__init__ = deepagents.middleware.subagents.SubAgentMiddleware._original_init
+        deepagents.middleware.filesystem.FilesystemMiddleware.__init__ = deepagents.middleware.filesystem.FilesystemMiddleware._original_init
+        TodoListMiddleware.__init__ = TodoListMiddleware._original_init
 
     return agent

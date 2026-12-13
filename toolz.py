@@ -13,6 +13,25 @@
 # Temporary cache for interactive web searching
 LAST_SEARCH_RESULTS = []
 
+
+def _normalize_search_url(url: str) -> str:
+    """Normalize search result / scrape URLs into valid http(s) URLs, or return '' if invalid."""
+    if not isinstance(url, str):
+        return ""
+    url = url.strip()
+    if not url:
+        return ""
+    if url.startswith("/go/v1/"):
+        url = f"https://www.mojeek.com{url}"
+    elif url.startswith("//"):
+        url = f"https:{url}"
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return url
+
+
 def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
     '''
         DESCRIPTION:
@@ -40,8 +59,15 @@ def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
     global LAST_SEARCH_RESULTS
     try:
         from ddgs import DDGS
-        results = list(DDGS().text(query, safesearch="off", page=page, max_results=max_results))
-        LAST_SEARCH_RESULTS = [res.get('href', '') for res in results if res.get('href')]
+        raw_results = list(DDGS().text(query, safesearch="off", page=page, max_results=max_results))
+        results = []
+        for res in raw_results:
+            norm_href = _normalize_search_url(res.get('href', ''))
+            if norm_href:
+                res_copy = dict(res)
+                res_copy['href'] = norm_href
+                results.append(res_copy)
+        LAST_SEARCH_RESULTS = [res['href'] for res in results]
         
         output = f"Search Results for '{query}':\n\n"
         for i, res in enumerate(results):
@@ -52,6 +78,7 @@ def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
         return output
     except Exception as e:
         return f"Error executing web search: {str(e)}"
+
 
 def get_date_and_time():
     '''
@@ -66,6 +93,7 @@ def get_date_and_time():
     '''
     from datetime import datetime
     return(datetime.ctime(datetime.now()))
+
 
 def scrape_indexed_urls(indices: list):
     '''
@@ -108,34 +136,6 @@ def scrape_indexed_urls(indices: list):
             
     return json.dumps(output_data, indent=2, ensure_ascii=False)
 
-def file_contents_search(file: str = '/example/file.txt',
-                     query: str = 'query here'):
-    '''
-        DESCRIPTION:
-             searches a file for [query] and returns a list of line
-            numbers and its matching content if present.
-
-        ARGS:
-            1. file: str = '/example/file.txt'
-            2. query: str = 'green'
-
-        RETURNS:
-            Python list of results in the form of strings as line number and
-            coorisponding contents
-            ['21. he saw the green lizard', '98. the greenest salad']
-    '''
-    indx = 0
-    ret = []
-    try:
-        with open(file, encoding="utf-8") as File:
-            for line in File.readlines():
-                indx += 1
-                if query in line:
-                    ret.append(f"line {indx}: {line}")
-    except Exception as e:
-        return [f"Error accessing file: {str(e)}"]
-
-    return(ret)
 
 def simple_web_search(query: str = 'query here',
                       max_results: int = 10,
@@ -161,8 +161,15 @@ def simple_web_search(query: str = 'query here',
     import json
     try:
         from ddgs import DDGS
-        results = list(DDGS().text(
+        raw_results = list(DDGS().text(
             query, safesearch="off", max_results=max_results))
+        results = []
+        for res in raw_results:
+            norm_href = _normalize_search_url(res.get('href', ''))
+            if norm_href:
+                res_copy = dict(res)
+                res_copy['href'] = norm_href
+                results.append(res_copy)
         return json.dumps(results, ensure_ascii=False)
     except Exception as e:
         return json.dumps([{'title': 'Error', 'href': '', 'body': f'Error executing web search: {str(e)}'}])
@@ -172,7 +179,7 @@ def simple_web_scraper(url: str = 'http://www.google.com',
                        max_data: int = 3000):
     '''
         DESCRIPTION:
-             scrape a URL and return its HTML body. Commonly called
+            scrape a URL and return its HTML body. Commonly called
             following a `simple_web_search` tool call to extract more/all
             applicable  data.
 
@@ -185,6 +192,11 @@ def simple_web_scraper(url: str = 'http://www.google.com',
             {"title": "...", "html": "...", "href": "..."}.
     '''
     import json
+    normalized_url = _normalize_search_url(url)
+    if not normalized_url:
+        return json.dumps({'title': 'Error', 'href': url, 'html': f'Invalid URL (expected http:// or https://): {url}'})
+    url = normalized_url
+
     browser = None
     try:
         from automata_browser import auto_browser
@@ -252,50 +264,34 @@ def bulk_web_search(subject: str = '$YOUR QUERY HERE',
     return json.dumps(data, ensure_ascii=False)
 
 
-def context7(library: str = "requests",
-             query: str = "How is this used"):
+def file_contents_search(file: str = '/example/file.txt',
+                     query: str = 'query here'):
     '''
         DESCRIPTION:
-             Context7 pulls up-to-date, version-specific documentation
-            and code examples straight from the source — and places them
-            directly into your prompt.
-            **USE THIS FOR PYTHON DOCUMENTATION**
+             searches a file for [query] and returns a list of line
+            numbers and its matching content if present.
 
         ARGS:
-            1. library: str = "requests" (python library in question)
-            2. query: str = "how is this used" (query regarding usage to focus return)
+            1. file: str = '/example/file.txt'
+            2. query: str = 'green'
 
         RETURNS:
-            JSON string representing a dict containing data from context7 API:
-            {"title": "...", "description": "...", "documentation": "..."}.
+            Python list of results in the form of strings as line number and
+            coorisponding contents
+            ['21. he saw the green lizard', '98. the greenest salad']
     '''
-    import requests
-    import json
-
+    indx = 0
+    ret = []
     try:
-        API_KEY = ""
-        headers = {"Authorization": f"Bearer {API_KEY}"}
-
-        query_str = '+'.join(query.split()) if isinstance(query, str) else '+'.join(query)
-        URL = f"https://context7.com/api/v2/libs/search?libraryName={library}&query={query_str}"
-        data = requests.get(URL)
-        data.raise_for_status()
-
-        results = data.json().get('results', [])
-        if not results:
-            return json.dumps({'error': f"No library results found for '{library}'."})
-
-        data2 = results[0]
-        ret = {'title': data2.get('title', ''),
-               'description': data2.get('description', '')}
-
-        URL = f"https://context7.com/api/v2/context?libraryId={data2['id']}&query={query_str}&type=txt"
-        data = requests.get(URL)
-        data.raise_for_status()
-        ret['documentation'] = data.content.decode('utf-8', errors='replace')
-        return json.dumps(ret, ensure_ascii=False)
+        with open(file, encoding="utf-8") as File:
+            for line in File.readlines():
+                indx += 1
+                if query in line:
+                    ret.append(f"line {indx}: {line}")
     except Exception as e:
-        return json.dumps({'error': f"Context7 API error: {str(e)}"})
+        return [f"Error accessing file: {str(e)}"]
+
+    return(ret)
 
 
 def py_syntax_checker(file: str = "/example/file.py"):
@@ -678,7 +674,6 @@ def analyze_journal_logs(query: str = "", journalctl_args: list[str] = None, sta
 # ==========================================
 # OBSIDIAN-STYLE MEMORY VAULT TOOLS
 # ==========================================
-
 def _ensure_memory_tree_path():
     import sys
     import os
@@ -750,3 +745,420 @@ def list_notes():
     _ensure_memory_tree_path()
     from memory_tree.tools import list_notes as _list_notes
     return _list_notes.invoke({})
+
+
+# ==========================================
+# CORE CODING & WORKSPACE AGENT TOOLS
+# ==========================================
+def _resolve_workspace_path(path: str = "."):
+    import os
+    workspace = os.environ.get("DEEP_AGENTS_WORKING_DIR") or os.getcwd()
+    expanded = os.path.expanduser(path)
+    if os.path.isabs(expanded):
+        return expanded
+    return os.path.normpath(os.path.join(workspace, expanded))
+
+
+# ==========================================
+# EXTERNAL COMMAND POLICY (USER-CONTROLLED)
+# ==========================================
+def _get_command_policy_path():
+    import os
+    project_dir = os.path.dirname(os.path.realpath(__file__))
+    default_path = os.path.join(project_dir, "command_policy.json")
+    return os.path.realpath(os.environ.get("DEEP_AGENTS_COMMAND_POLICY", default_path))
+
+
+def _is_protected_file(path: str) -> bool:
+    import os
+    real_target = os.path.realpath(path)
+    protected = {
+        _get_command_policy_path(),
+        os.path.realpath(__file__),
+    }
+    return real_target in protected
+
+
+def _load_command_policy():
+    '''
+        Internal helper (NOT an agent tool).
+        Returns (policy_dict, error_message). Fails closed on missing/invalid policy.
+    '''
+    import os
+    import json
+
+    policy_path = _get_command_policy_path()
+    if not os.path.isfile(policy_path):
+        return (
+            None,
+            f"Blocked: Command policy file not found at '{policy_path}'. "
+            f"A human operator must create it before shell commands can run."
+        )
+
+    try:
+        with open(policy_path, "r", encoding="utf-8") as f:
+            policy = json.load(f)
+    except Exception as e:
+        return (None, f"Blocked: Failed to parse command policy file: {str(e)}")
+
+    if not isinstance(policy, dict):
+        return (None, "Blocked: Command policy must be a JSON object.")
+
+    mode = str(policy.get("mode", "")).strip().lower()
+    if mode not in ("whitelist", "blacklist"):
+        return (
+            None,
+            f"Blocked: Invalid policy mode '{mode}'. Must be 'whitelist' or 'blacklist'."
+        )
+
+    return (policy, "")
+
+
+def _validate_command_policy(command: str):
+    '''
+        Internal helper (NOT an agent tool).
+        Reads the user-controlled JSON policy file and returns:
+            (allowed: bool, reason: str)
+        Fails closed if the policy file is missing, invalid, or misconfigured.
+    '''
+    import os
+    import shlex
+
+    policy, err = _load_command_policy()
+    if err:
+        return (False, err)
+
+    mode = str(policy.get("mode", "")).strip().lower()
+    allow_ops = bool(policy.get("allow_shell_operators", False))
+
+    cmd_stripped = command.strip()
+    if not cmd_stripped:
+        return (False, "Blocked: Empty command.")
+
+    # Always block subshells, backticks, process substitution, and multi-line commands
+    if any(tok in cmd_stripped for tok in ("$(", "`", "<(", ">(", "\n", "\r")):
+        return (
+            False,
+            "Blocked: Subshells, backticks, process substitution, and multi-line commands are not permitted."
+        )
+
+    try:
+        lexer = shlex.shlex(cmd_stripped, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError as e:
+        return (False, f"Blocked: Malformed shell syntax ({str(e)}).")
+
+    if not tokens:
+        return (False, "Blocked: Empty command.")
+
+    chain_ops = {";", "&&", "||", "|", "|&", "&"}
+    redir_ops = {">", ">>", "<", "<<", "<>", ">&", "<&", "&>", "&>>"}
+    grouping_ops = {"(", ")"}
+
+    if not allow_ops:
+        for tok in tokens:
+            if tok in chain_ops or tok in redir_ops or tok in grouping_ops:
+                return (
+                    False,
+                    f"Blocked: Shell operator '{tok}' is disabled by policy."
+                )
+        segments = [tokens]
+    else:
+        segments = []
+        current = []
+        for tok in tokens:
+            if tok in grouping_ops:
+                return (False, "Blocked: Subshell grouping '(' / ')' is not permitted.")
+            if tok in chain_ops:
+                if current:
+                    segments.append(current)
+                    current = []
+            else:
+                current.append(tok)
+        if current:
+            segments.append(current)
+        if not segments:
+            return (False, "Blocked: No executable command segments found.")
+
+    def _matches_rule(seg_tokens: list, rules: list, allow_path_prefix: bool) -> bool:
+        if not seg_tokens:
+            return False
+
+        cmd_bin = seg_tokens[0]
+        if not allow_path_prefix and ("/" in cmd_bin or os.sep in cmd_bin):
+            return False
+
+        base_bin = os.path.basename(cmd_bin) if allow_path_prefix else cmd_bin
+        normalized = " ".join([base_bin] + seg_tokens[1:])
+
+        for rule in rules:
+            try:
+                rule_tokens = shlex.split(str(rule).strip())
+            except ValueError:
+                continue
+            if not rule_tokens:
+                continue
+            rule_norm = " ".join(rule_tokens)
+            # Match exact command or prefix on token boundary (e.g. "git status" or "pytest")
+            if normalized == rule_norm or normalized.startswith(rule_norm + " "):
+                return True
+        return False
+
+    if mode == "whitelist":
+        whitelist = policy.get("whitelist", [])
+        if not isinstance(whitelist, list) or not whitelist:
+            return (False, "Blocked: Whitelist mode is active, but the whitelist is empty.")
+        for seg_tokens in segments:
+            if not _matches_rule(seg_tokens, whitelist, allow_path_prefix=False):
+                return (
+                    False,
+                    f"Blocked by whitelist policy: '{' '.join(seg_tokens)}' is not in the approved command list."
+                )
+        return (True, "Allowed by whitelist.")
+
+    # Blacklist mode
+    blacklist = policy.get("blacklist", [])
+    if not isinstance(blacklist, list):
+        return (False, "Blocked: Malformed blacklist in policy file.")
+    for seg_tokens in segments:
+        if _matches_rule(seg_tokens, blacklist, allow_path_prefix=True):
+            return (
+                False,
+                f"Blocked by blacklist policy: '{' '.join(seg_tokens)}' matches a restricted command."
+            )
+    return (True, "Allowed by blacklist.")
+
+
+def grep_search(query: str = "def main",
+                directory: str = ".",
+                file_glob: str = "",
+                case_sensitive: bool = False,
+                max_results: int = 50):
+    '''
+        DESCRIPTION:
+            Searches across files in a directory for a text or regex pattern,
+            returning matching file paths, line numbers, and lines.
+            Uses `ripgrep` (`rg`) if available, with an automatic pure-Python fallback.
+            Respects common ignored directories (.git, node_modules, __pycache__, .venv).
+        ARGS:
+            1. query: str = "def main" (text or regex pattern to search for)
+            2. directory: str = "." (workspace-relative or absolute directory to search)
+            3. file_glob: str = "*.py" (optional glob filter, e.g. "*.py" or "*.ts")
+            4. case_sensitive: bool = False (set True for exact case matching)
+            5. max_results: int = 50 (maximum number of matching lines to return)
+        RETURNS:
+            A string listing matches as `path:line_number: content`, capped at `max_results`.
+    '''
+    import os
+    import re
+    import shutil
+    import fnmatch
+    import subprocess as sp
+
+    target_dir = _resolve_workspace_path(directory)
+    if not os.path.exists(target_dir):
+        return f"Error: Directory not found: '{target_dir}'"
+
+    try:
+        rg_path = shutil.which("rg")
+        matches = []
+        truncated = False
+
+        if rg_path:
+            cmd = [rg_path, "--line-number", "--no-heading", "--color=never"]
+            if not case_sensitive:
+                cmd.append("--ignore-case")
+            if file_glob:
+                cmd.extend(["--glob", file_glob])
+            cmd.extend(["--", query, target_dir])
+
+            proc = sp.run(cmd, capture_output=True, text=True, timeout=15)
+            if proc.returncode not in (0, 1):  # 1 = no matches found
+                return f"Error running ripgrep: {proc.stderr.strip()}"
+
+            all_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+            if len(all_lines) > max_results:
+                truncated = True
+                matches = all_lines[:max_results]
+            else:
+                matches = all_lines
+        else:
+            # Pure-Python fallback
+            ignore_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+            flags = 0 if case_sensitive else re.IGNORECASE
+            pattern = re.compile(query, flags)
+
+            for root, dirs, files in os.walk(target_dir):
+                dirs[:] = [d for d in dirs if d not in ignore_dirs]
+                for fname in files:
+                    if file_glob and not fnmatch.fnmatch(fname, file_glob):
+                        continue
+                    fpath = os.path.join(root, fname)
+                    try:
+                        with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                            for idx, line in enumerate(f, 1):
+                                if pattern.search(line):
+                                    matches.append(f"{fpath}:{idx}: {line.rstrip()}")
+                                    if len(matches) >= max_results:
+                                        truncated = True
+                                        break
+                    except Exception:
+                        continue
+                    if truncated:
+                        break
+                if truncated:
+                    break
+
+        if not matches:
+            return f"No matches found for '{query}' in '{target_dir}'."
+
+        output = "\n".join(matches)
+        if truncated:
+            output += (
+                f"\n\n--- SYSTEM MESSAGE ---\n"
+                f"Results truncated at {max_results} matches. "
+                f"Narrow `directory`, add a `file_glob`, or refine `query`."
+            )
+        return output
+    except Exception as e:
+        return f"Error executing grep_search: {str(e)}"
+
+
+def find_files(pattern: str = "*",
+               directory: str = ".",
+               max_results: int = 100):
+    '''
+        DESCRIPTION:
+            Finds files matching a glob pattern within a directory tree.
+            Skips noisy directories (.git, node_modules, __pycache__, .venv).
+            Use this to orient yourself in an unfamiliar codebase before reading files.
+        ARGS:
+            1. pattern: str = "*.py" (glob filename pattern, e.g. "*config*.json")
+            2. directory: str = "." (workspace-relative or absolute root directory)
+            3. max_results: int = 100 (maximum number of file paths to return)
+        RETURNS:
+            A newline-separated string of matching file paths.
+    '''
+    import os
+    import fnmatch
+
+    target_dir = _resolve_workspace_path(directory)
+    if not os.path.isdir(target_dir):
+        return f"Error: Directory not found: '{target_dir}'"
+
+    ignore_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+    found = []
+    truncated = False
+
+    try:
+        for root, dirs, files in os.walk(target_dir):
+            dirs[:] = sorted([d for d in dirs if d not in ignore_dirs])
+            for fname in sorted(files):
+                if fnmatch.fnmatch(fname, pattern):
+                    found.append(os.path.join(root, fname))
+                    if len(found) >= max_results:
+                        truncated = True
+                        break
+            if truncated:
+                break
+
+        if not found:
+            return f"No files matching '{pattern}' found in '{target_dir}'."
+
+        output = "\n".join(found)
+        if truncated:
+            output += (
+                f"\n\n--- SYSTEM MESSAGE ---\n"
+                f"Results truncated at {max_results} files. "
+                f"Use a more specific `pattern` or narrow `directory`."
+            )
+        return output
+    except Exception as e:
+        return f"Error finding files: {str(e)}"
+
+
+def run_command(command: str = "ls -la",
+                working_dir: str = ".",
+                timeout: int = 30,
+                max_output_chars: int = 8000):
+    '''
+        DESCRIPTION:
+            Executes a shell command subject to the system's external command
+            policy (whitelist or blacklist). Returns the exit code, stdout, and
+            stderr with automatic output truncation.
+            **Do NOT run interactive commands (e.g. vim, top, less) or unbounded daemons.**
+        ARGS:
+            1. command: str = "ls -la" (shell command to execute)
+            2. working_dir: str = "." (workspace-relative or absolute working directory)
+            3. timeout: int = 30 (max execution time in seconds)
+            4. max_output_chars: int = 8000 (max characters returned from combined output)
+        RETURNS:
+            A formatted string containing the exit code and command output,
+            or a policy rejection message if the command is not permitted.
+    '''
+    import os
+    import shlex
+    import subprocess as sp
+
+    allowed, reason = _validate_command_policy(command)
+    if not allowed:
+        return reason
+
+    cwd = _resolve_workspace_path(working_dir)
+    if not os.path.isdir(cwd):
+        return f"Error: Working directory not found: '{cwd}'"
+
+    policy, err = _load_command_policy()
+    if err:
+        return err
+    allow_ops = bool(policy.get("allow_shell_operators", False))
+
+    try:
+        if allow_ops:
+            proc = sp.run(
+                command,
+                shell=True,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=int(timeout),
+            )
+        else:
+            proc = sp.run(
+                shlex.split(command),
+                shell=False,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=int(timeout),
+            )
+
+        combined = ""
+        if proc.stdout:
+            combined += f"STDOUT:\n{proc.stdout}"
+        if proc.stderr:
+            if combined:
+                combined += "\n"
+            combined += f"STDERR:\n{proc.stderr}"
+        if not combined.strip():
+            combined = "(no output)"
+
+        if len(combined) > max_output_chars:
+            head_len = int(max_output_chars * 0.4)
+            tail_len = int(max_output_chars * 0.6)
+            omitted = len(combined) - head_len - tail_len
+            combined = (
+                f"{combined[:head_len]}\n\n"
+                f"--- SYSTEM MESSAGE: Omitted {omitted} characters from middle of output ---\n\n"
+                f"{combined[-tail_len:]}"
+            )
+
+        return f"Exit Code: {proc.returncode}\nCWD: {cwd}\n{combined}"
+    except sp.TimeoutExpired:
+        return (
+            f"Error: Command timed out after {timeout}s: `{command}`. "
+            f"Increase `timeout` or narrow the command."
+        )
+    except Exception as e:
+        return f"Error executing command: {str(e)}"

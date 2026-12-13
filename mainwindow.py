@@ -1097,6 +1097,16 @@ class MstyCloneApp(QMainWindow):
         if hasattr(self.ui, 'use_deepagents_checkbox'):
             self.ui.use_deepagents_checkbox.setChecked(self.config.get("use_deepagents", False))
 
+        if not hasattr(self.ui, 'memory_vault_checkbox') and hasattr(self.ui, 'horizontalLayout_2'):
+            from PyQt5.QtWidgets import QCheckBox
+            mv_checkbox = QCheckBox("Memory Vault", self.ui.centralwidget)
+            mv_checkbox.setStyleSheet("color: #3498db; font-weight: bold;")
+            mv_checkbox.setToolTip("Enable or disable Memory Vault retrieval, memory tools, and Auto-Archivist")
+            self.ui.memory_vault_checkbox = mv_checkbox
+            self.ui.horizontalLayout_2.insertWidget(1, mv_checkbox)
+        if hasattr(self.ui, 'memory_vault_checkbox'):
+            self.ui.memory_vault_checkbox.setChecked(self.config.get("use_memory_vault", True))
+
         if hasattr(self.ui, 'lmstudio_port'):
             self.ui.lmstudio_port.setText("")
 
@@ -1193,6 +1203,8 @@ class MstyCloneApp(QMainWindow):
         # Deep Agents hook
         if hasattr(self.ui, 'use_deepagents_checkbox'):
             self.ui.use_deepagents_checkbox.stateChanged.connect(self._save_config)
+        if hasattr(self.ui, 'memory_vault_checkbox'):
+            self.ui.memory_vault_checkbox.stateChanged.connect(self._save_config)
 
         if hasattr(self.ui, 'lmstudio_ip'):
             self.ui.lmstudio_ip.currentTextChanged.connect(self._save_config)
@@ -1392,6 +1404,8 @@ class MstyCloneApp(QMainWindow):
         
         if hasattr(self.ui, 'use_deepagents_checkbox'):
             self.config["use_deepagents"] = self.ui.use_deepagents_checkbox.isChecked()
+        if hasattr(self.ui, 'memory_vault_checkbox'):
+            self.config["use_memory_vault"] = self.ui.memory_vault_checkbox.isChecked()
 
         if hasattr(self.ui, 'lmstudio_ip'):
             self.config["lmstudio_url"] = self.ui.lmstudio_ip.currentText().strip()

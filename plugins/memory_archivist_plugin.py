@@ -20,6 +20,9 @@ def enable_plugin(main_window):
         if not getattr(main_window, '_memory_archivist_installed', False):
             return
 
+        if not main_window.config.get("use_memory_vault", True):
+            return
+
         if getattr(main_window, '_is_archiving', False):
             return
 
@@ -79,6 +82,8 @@ def disable_plugin(main_window):
 
 def enable_cli_plugin(app):
     def cli_archivist_hook(full_response):
+        if not app.config.get("use_memory_vault", True):
+            return
         import threading
         import sys, os
         app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

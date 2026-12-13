@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).   
    
+## [Unreleased] - 2026-12-12
+
+### Fixed
+- **Web Search / Scraper Relative Redirect URLs (`/go/v1/...`)**:
+  - Added [`_normalize_search_url`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L17-L31) in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py) to resolve Mojeek `/go/v1/...` relative redirect paths to `https://www.mojeek.com/go/v1/...`, normalize protocol-relative `//...` URLs to `https:`, and reject invalid non-`http(s)` URLs.
+  - Updated [`interactive_web_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L34-L78), [`simple_web_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L140-L175), and [`simple_web_scraper`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L178-L217) to normalize/validate URLs before caching or launching the browser.
+  - Added URL normalization and scheme validation to `Browser.retrieve` in [auto_browser.py](file:///home/leo/.pyvirtenvs/automata_browser2/automata_browser/lib/python3.12/site-packages/automata_browser/auto_browser.py#L177-L198).
+  - Added unit tests in [tests/test_web_scraper_urls.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_web_scraper_urls.py).
+- **DeepAgents Built-in Tool Exclusion (`task` & `excluded_tools`)**:
+  - Updated [`setup_deep_agent`](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py#L490-L669) in [core_engine.py](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py) to enforce `agent_cfg["deepagents"]["excluded_tools"]` directly on `SubAgentMiddleware`, `FilesystemMiddleware`, and `TodoListMiddleware` instead of relying on the non-existent `HarnessProfile` / `register_harness_profile` import.
+  - When `"task"` is in `excluded_tools` (or when `disable_general_purpose` leaves no subagents), `SubAgentMiddleware` now initializes with `tools = []` and `system_prompt = None`, preventing agents from receiving or being prompted to use the `task` tool.
+  - Added unit tests in [tests/test_excluded_tools.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_excluded_tools.py).
+
+### Added
+- **External Command Policy Enforcement in `toolz_new.py`**:
+  - Added [`_get_command_policy_path`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L18-L22), [`_is_protected_file`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L25-L32), [`_load_command_policy`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L35-L67), and [`_validate_command_policy`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L70-L173) in [toolz_new.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py) (fail-closed external JSON policy defaulting to [command_policy.json](file:///home/leo/.pyvirtenvs/new_reactor/command_policy.json) in the project directory, quote-aware `shlex` tokenization, subshell/newline blocking, path-spoof protection in whitelist mode).
+  - Updated [`run_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L485-L535) to enforce the policy and run with `shell=False` when `allow_shell_operators` is `false`.
+  - Protected the policy file and `toolz_new.py` from modification via [`edit_file`](file:///home/leo/.pyvirtenvs/new_reactor/toolz_new.py#L274-L276).
+  - Added unit tests in [tests/test_command_policy.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_command_policy.py).
+- **Master Memory Vault Toggle (GUI, CLI, & Core Engine)**:
+  - Added `"use_memory_vault": true` to [config.json](file:///home/leo/.pyvirtenvs/new_reactor/config.json).
+  - Updated [`get_tools`](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py#L315-L333) and [`build_system_prompt`](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py#L382-L401) in [core_engine.py](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py) to skip Memory Vault tools (`read_note`, `write_note`, `append_to_note`, `search_vault`, `list_notes`, `manage_memory`) and pre-generation vault retrieval when `use_memory_vault` is `False`.
+  - Updated [`archivist_hook`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/memory_archivist_plugin.py#L19-L26) and [`cli_archivist_hook`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/memory_archivist_plugin.py#L83-L86) in [plugins/memory_archivist_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/memory_archivist_plugin.py) to skip background curation when `use_memory_vault` is `False`.
+  - Added a **Memory Vault** `QCheckBox` (`self.ui.memory_vault_checkbox`) in `horizontalLayout_2` alongside the activated plugin toggles in [mainwindow.py](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py).
+  - Added `--no-vault` and `--vault` CLI flags to [repl.py](file:///home/leo/.pyvirtenvs/new_reactor/repl.py) for one-shot per-run overrides.
+  - Added unit tests in [tests/test_memory_vault_toggle.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_memory_vault_toggle.py).
+
+## [Unreleased] - 2026-12-10
+
+### Added
+- **CLI `--init` Sticky Flags Forwarding**:
+  - Added [`build_init_alias`](file:///home/leo/.pyvirtenvs/new_reactor/repl.py#L519-L537) in [repl.py](file:///home/leo/.pyvirtenvs/new_reactor/repl.py) so `--plugins`, `--model`, `--session`, `--tmp`, and `--continue` passed alongside `--init` are carried forward into the generated `alias ai++="..."` command.
+  - Added unit tests in [tests/test_repl_init.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_repl_init.py).
+- **CLI/REPL Support for `autonomous_web_search_plugin`**:
+  - Extracted the `interactive_web_search` interception logic into `_install_auto_web_search_hook` in [plugins/autonomous_web_search_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py) and wired `enable_cli_plugin` to patch `toolz.interactive_web_search` for `repl.py`.
+  - In CLI mode, the plugin invokes the evaluator LLM (`config.get("auto_web_search_agent", "reactor_worker")`) without Qt/JS streaming, logs brief status updates via `write_to_chat` (stderr), preserves the empty-list page retry loop, and automatically scrapes selected indices.
+  - Moved PyQt5 imports inside `enable_plugin` so CLI mode does not import Qt at module load time.
+  - Added unit tests in [tests/test_autonomous_web_search_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_autonomous_web_search_plugin.py).
+
+## [Unreleased] - 2026-12-08
+
+### Fixed
+- **Settings Dialog Session Switching Sync**:
+  - Updated `SettingsDialog._on_session_selected` and `_add_session` in [settings.py](file:///home/leo/.pyvirtenvs/new_reactor/settings.py) via `_apply_session_selection` to update both `config["session"]` and `config["last_selected_session"]`, refresh `labelSessionText` at the top of the settings dialog, and sync `comboBoxSessions` on the main window before saving config.
+  - Added unit tests in [tests/test_settings.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_settings.py).
+
 ## [Unreleased] - 2026-12-06
 
 ### Fixed

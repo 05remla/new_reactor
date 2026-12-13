@@ -516,6 +516,28 @@ def load_plugins(app, plugins_list):
 # ==========================================
 # MAIN CLI LOGIC
 # ==========================================
+def build_init_alias(app_dir, cfg_path, args):
+    """Build the shell alias string for `ai++`, forwarding sticky CLI flags passed to `--init`."""
+    import shlex
+    parts = [
+        f"'{app_dir}/bin/python'",
+        f"'{app_dir}/repl.py'",
+        f"--cfg-file '{cfg_path}'",
+    ]
+    if getattr(args, "plugins", None):
+        parts.append(f"--plugins {shlex.quote(args.plugins)}")
+    if getattr(args, "model", None):
+        parts.append(f"--model {shlex.quote(args.model)}")
+    if getattr(args, "session", None):
+        parts.append(f"--session {shlex.quote(args.session)}")
+    if getattr(args, "tmp", False):
+        parts.append("--tmp")
+    if getattr(args, "continue_session", False):
+        parts.append("--continue")
+    inner = " ".join(parts).replace('"', '\\"')
+    return f'alias ai++="{inner}"'
+
+
 def main():
     parser = argparse.ArgumentParser(description="One-shot Deep Agent CLI for Unix pipelines.")
     parser.add_argument("prompt", type=str, nargs="?", help="The instructions for the agent.")
@@ -529,6 +551,8 @@ def main():
     parser.add_argument("--init", action="store_true", help="Initialize project & config file. (e.g. eval $(python repl.py --init))")
     parser.add_argument("--tmp", action="store_true", help="Create and use a temporary timestamped session.")
     parser.add_argument("--list-plugins", action="store_true", help="List all available plugins by name.")
+    parser.add_argument("--no-vault", action="store_true", help="Disable Memory Vault retrieval, tools, and auto-archiving for this run.")
+    parser.add_argument("--vault", action="store_true", help="Force-enable Memory Vault for this run.")
     # parser.add_argument("--show-session", type="store_true", help="open session file for review.")
     args = parser.parse_args()
 
@@ -603,7 +627,7 @@ def main():
         ## cfg_file :: so if --cfg-file passed with init its not hardcoded to "config.json"
         ## $> eval $(ai+ --init --cfg-file config2.json)
         cfg_path = "$PWD/config.json"
-        alias_cmd = f"alias ai++=\"'{app_dir}/bin/python' '{app_dir}/repl.py' --cfg-file '{cfg_path}'\""
+        alias_cmd = build_init_alias(app_dir, cfg_path, args)
         print(alias_cmd)
         sys.exit(0)
 
@@ -675,6 +699,11 @@ def main():
                 os.makedirs(sessions_dir)
             session_arg = os.path.join(sessions_dir, last_session)
             
+    if args.no_vault:
+        config["use_memory_vault"] = False
+    elif args.vault:
+        config["use_memory_vault"] = True
+
     app = ReplApp(config_manager, session_file=session_arg)
 
     if args.config:

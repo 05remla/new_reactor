@@ -263,7 +263,7 @@ class SettingsDialog(QWidget):
             if config_path:
                 self.ui.labelConfigText.setText(os.path.abspath(config_path))
         if hasattr(self.ui, 'labelSessionText'):
-            self.ui.labelSessionText.setText(cfg.get("session", "No session loaded"))
+            self.ui.labelSessionText.setText(cfg.get("session") or "No session loaded")
 
         # --- Preferences tab ---
         self.ui.lineEdit_3.setText(cfg.get("file_manager_cmd", "/usr/bin/pcmanfm-qt"))
@@ -532,7 +532,7 @@ class SettingsDialog(QWidget):
         if not os.path.exists(session_path):
             try:
                 with open(session_path, "w", encoding="utf-8") as f:
-                    json.dump([], f)
+                    json.dump({"messages": []}, f)
             except Exception as e:
                 print(f"Error creating session file: {e}")
                 return
@@ -541,9 +541,8 @@ class SettingsDialog(QWidget):
         if not items:
             self.ui.listWidgetSessions.addItem(session_name)
             
-        self.config["last_selected_session"] = session_name
         self._select_item(self.ui.listWidgetSessions, session_name)
-        self._push_save()
+        self._apply_session_selection(session_name)
 
     def _open_session_func(self, *args, **kwargs):
         da_root = self.config.get("da_root_dir", f"{app_dir}/workspace")
@@ -582,9 +581,22 @@ class SettingsDialog(QWidget):
             self.config["last_selected_session"] = ""
         self._push_save()
 
-    def _on_session_selected(self, item):
-        self.config["last_selected_session"] = item.text()
+    def _apply_session_selection(self, session_name):
+        """Sync the active session across config, dialog label, and main window."""
+        self.config["session"] = session_name
+        self.config["last_selected_session"] = session_name
+        if hasattr(self.ui, 'labelSessionText'):
+            self.ui.labelSessionText.setText(session_name or "No session loaded")
+        if hasattr(self.app, 'ui') and hasattr(self.app.ui, 'comboBoxSessions'):
+            if session_name and self.app.ui.comboBoxSessions.findText(session_name) == -1 and hasattr(self.app, '_update_session_combobox'):
+                self.app._update_session_combobox()
+            self.app.ui.comboBoxSessions.setCurrentText(session_name)
         self._push_save()
+
+    def _on_session_selected(self, item):
+        if item is None:
+            return
+        self._apply_session_selection(item.text())
 
     def _on_session_auto_save_changed(self, state):
         self.config["session_auto_save"] = (state == Qt.Checked)

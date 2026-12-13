@@ -1,7 +1,7 @@
 import pytest
 import os
 from settings import SettingsDialog
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtWidgets import QMessageBox, QComboBox, QLabel, QListWidgetItem
 
 def test_clear_checkpoint_db(qtbot, mocker, tmp_path):
     # Set up temporary directories to act as workspace
@@ -111,3 +111,67 @@ def test_clear_checkpoint_db_declined(qtbot, mocker, tmp_path):
     assert cp_file.exists()
     QMessageBox.question.assert_called_once()
     QMessageBox.information.assert_not_called()
+
+
+def test_on_session_selected_updates_config_label_and_combobox(qtbot, mocker):
+    mock_app = mocker.Mock()
+    mock_app.config = {
+        "session": "old.json",
+        "last_selected_session": "old.json",
+    }
+    combo = QComboBox()
+    combo.addItems(["old.json", "new.json"])
+    combo.setCurrentText("old.json")
+    mock_app.ui.comboBoxSessions = combo
+
+    class TestSettingsDialog(SettingsDialog):
+        def __init__(self, parent_app):
+            super(SettingsDialog, self).__init__()
+            self.app = parent_app
+            self.config = parent_app.config
+            self.ui = mocker.Mock()
+            self.ui.labelSessionText = QLabel("old.json")
+
+    dialog = TestSettingsDialog(mock_app)
+    dialog._on_session_selected(QListWidgetItem("new.json"))
+
+    assert dialog.config["session"] == "new.json"
+    assert dialog.config["last_selected_session"] == "new.json"
+    assert dialog.ui.labelSessionText.text() == "new.json"
+    assert mock_app.ui.comboBoxSessions.currentText() == "new.json"
+    mock_app._save_config.assert_called_once()
+
+
+def test_on_session_selected_refreshes_missing_combobox_item(qtbot, mocker):
+    mock_app = mocker.Mock()
+    mock_app.config = {
+        "session": "old.json",
+        "last_selected_session": "old.json",
+    }
+    combo = QComboBox()
+    combo.addItems(["old.json"])
+    combo.setCurrentText("old.json")
+    mock_app.ui.comboBoxSessions = combo
+
+    def refresh_combo():
+        combo.addItem("brand_new.json")
+
+    mock_app._update_session_combobox = mocker.Mock(side_effect=refresh_combo)
+
+    class TestSettingsDialog(SettingsDialog):
+        def __init__(self, parent_app):
+            super(SettingsDialog, self).__init__()
+            self.app = parent_app
+            self.config = parent_app.config
+            self.ui = mocker.Mock()
+            self.ui.labelSessionText = QLabel("old.json")
+
+    dialog = TestSettingsDialog(mock_app)
+    dialog._on_session_selected(QListWidgetItem("brand_new.json"))
+
+    mock_app._update_session_combobox.assert_called_once()
+    assert dialog.config["session"] == "brand_new.json"
+    assert dialog.config["last_selected_session"] == "brand_new.json"
+    assert dialog.ui.labelSessionText.text() == "brand_new.json"
+    assert mock_app.ui.comboBoxSessions.currentText() == "brand_new.json"
+    mock_app._save_config.assert_called_once()
