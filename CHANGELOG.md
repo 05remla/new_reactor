@@ -3,6 +3,74 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).   
+
+## [Unreleased] - 2026-12-18
+
+### Changed
+- **Unified `/workspace` Virtual Root Across DeepAgents & `bwrap` (Approach A)**:
+  - Updated [`apply_deepagents_patches`](file:///home/leo/.pyvirtenvs/new_reactor/da_patch.py#L9-L97) in [da_patch.py](file:///home/leo/.pyvirtenvs/new_reactor/da_patch.py) to patch both `FilesystemBackend._resolve_path` and `FilesystemBackend._to_virtual_path` so `FilesystemBackend(virtual_mode=True)` exposes `da_root_dir` as `/workspace` (matching `bwrap`'s bind-mount) while preserving backward-compatible `/...` aliases and strictly blocking `..`, `~`, and symlink escapes.
+  - Updated [`SANDBOX_WORKSPACE_MOUNT`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L853) in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py) from `"/_da_sandbox_root"` to `"/workspace"` and aligned [`_resolve_workspace_path`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L856-L888), [`_to_virtual_cwd`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L901-L908), [`_sanitize_sandbox_output`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L911-L919), and [`_prepare_virtual_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L980-L1101) so paths in `read_file`/`edit_file`/`glob`/`grep` and inline scripts inside `run_command` (e.g. `python3 -c "open('/workspace/...')"`) resolve to the exact same files.
+  - Updated and expanded [tests/test_toolz_command_policy.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_toolz_command_policy.py) with `/workspace` mount and `da_patch` `FilesystemBackend` parity tests.
+
+### Added
+- **Virtual Workspace & Bubblewrap Alignment Guide**:
+  - Added [documentation/walkthroughs/virtual_workspace_bwrap_guide.md](file:///home/leo/.pyvirtenvs/new_reactor/documentation/walkthroughs/virtual_workspace_bwrap_guide.md) documenting the implemented Approach A, a step-by-step blueprint for Approach B (`CompositeBackend` routing), and the optional persistent per-session `bwrap` worker pattern.
+
+## [Unreleased] - 2026-12-17
+
+### Added
+- **Simple File Profiler (`actionStart_Simple_Profiler`)**:
+  - Added [simple_profiler.py](file:///home/leo/.pyvirtenvs/new_reactor/simple_profiler.py) with [`FileSpanExporter`](file:///home/leo/.pyvirtenvs/new_reactor/simple_profiler.py#L18-L44) and [`SimpleProfiler`](file:///home/leo/.pyvirtenvs/new_reactor/simple_profiler.py#L47-L90) to capture OpenTelemetry/OpenInference LangChain spans directly to timestamped `<da_root_dir>/traces/agent_traces_<YYYYMMDD_HHMMSS>.jsonl` files (from the active `config.json`) without running the Arize Phoenix server or UI, creating a new file each time `actionStart_Simple_Profiler` is toggled on.
+  - Wired `actionStart_Simple_Profiler` in [mainwindow.py](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py#L1273-L1274) to [`_toggle_simple_profiler`](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py#L615-L619), [`_start_simple_profiler`](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py#L593-L607), and [`_stop_simple_profiler`](file:///home/leo/.pyvirtenvs/new_reactor/mainwindow.py#L609-L617).
+  - Added unit tests in [tests/test_simple_profiler.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_simple_profiler.py).
+- **Virtual Filesystem Sandboxing (`bwrap`) for `run_command` & Workspace Path Containment**:
+  - Added [`_get_workspace_root`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L831-L839), [`_is_virtual_mode_enabled`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L842-L850), [`_build_sanitized_env`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L877-L883), and [`_build_bwrap_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L886-L923) in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py).
+  - Updated [`_resolve_workspace_path`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L853-L874) (and callers [`grep_files`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L1142-L1146), [`find_files`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L1232-L1236), and [`run_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L1297-L1301)) so that when `da_virtual` is enabled (`DEEP_AGENTS_VIRTUAL` or `config["da_virtual"]`, default `True`), leading `/` paths map inside `da_root_dir` and `..` / symlink escapes are blocked.
+  - Updated [`run_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L1297-L1324) to nest commands inside Bubblewrap (`bwrap`) with only `da_root_dir` bound read-write, system/venv binaries bound read-only, isolated PID/IPC/UTS namespaces, and a sanitized environment stripping API keys and internal config paths (failing closed if `bwrap` is missing).
+  - Expanded [tests/test_toolz_command_policy.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_toolz_command_policy.py) with virtual-mode containment and `bwrap` sandboxing tests.
+  - Updated [README.md](file:///home/leo/.pyvirtenvs/new_reactor/README.md#L39-L42) prerequisites to list `bubblewrap` (`bwrap`) and remove LM Studio.
+
+### Fixed
+- **Hardened Sandboxed `run_command` Isolation (`/proc`, Network, Host Path Hiding, & Flag Path Parsing)**:
+  - Removed `--proc /proc` and added `--unshare-net` (default-closed, overridable via `"allow_network": true` in `command_policy.json`), `--unshare-cgroup-try`, `--new-session`, and `--cap-drop ALL` in [`_build_bwrap_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L902-L945) in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py).
+  - Mounted `da_root_dir` at an internal `bwrap` mountpoint ([`SANDBOX_WORKSPACE_MOUNT`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L880) = `"/_da_sandbox_root"`) while presenting `/` as the agent-facing virtual root ([`_to_virtual_cwd`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L893-L900), [`_sanitize_sandbox_output`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L903-L908)) so `run_command` matches DeepAgents' built-in tools (`glob`, `read_file`, etc.) and never leaks host paths, usernames, or internal mount paths.
+  - Added [`_prepare_virtual_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L967-L1080) and wired it into [`run_command`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L1467-L1515) when virtual mode is enabled to translate agent-facing `/` paths (including `--flag=/...` and attached short-flag paths like `-f/...`) into the sandboxed `da_root_dir` mount while blocking `~`, `..` escapes, and escaping symlinks.
+  - Added regression tests in [tests/test_toolz_command_policy.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_toolz_command_policy.py).
+
+### Changed
+- **Project-Scoped `command_policy.json` Path Resolution**:
+  - Updated [`_get_command_policy_path`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L843-L861) in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py) to resolve `command_policy.json` in the parent directory of `da_root_dir` (from `DEEP_AGENTS_WORKING_DIR` or `ConfigManager().config["da_root_dir"]`, matching the project directory where `config.json` resides), falling back to the app directory if unset, while preserving the `DEEP_AGENTS_COMMAND_POLICY` environment override.
+  - Added unit tests in [tests/test_toolz_command_policy.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_toolz_command_policy.py).
+
+## [Unreleased] - 2026-12-16
+
+### Changed
+- **Ralph Loop Plugin v2.1 (Fresh Context Preserving Chat Display, Auto-Initialized State Files, & Extensible Verification)**:
+  - Updated [plugins/ralph_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py) so every iteration starts with a fresh/clean LLM context window without wiping the GUI chat display (`main_window.messages = []`, updating context length, and temporarily rotating `session_file` around `send_message()` for a fresh LangGraph `thread_id`; clearing `history` and rotating `session_file`/`thread_id` in CLI).
+  - Added [`_ensure_state_files`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L140-L198) and [`_generate_todo_content`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L97-L137) to automatically create `progress.txt` and build `TODO.md` from the user's instructions/prompt on initialization if they do not already exist (with a deterministic fallback if the side LLM call is unavailable).
+  - Updated [`build_system_prompt`](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py#L360-L368) in [core_engine.py](file:///home/leo/.pyvirtenvs/new_reactor/core_engine.py) to pass `user_message` and `status_update` kwargs to `on_pre_generation_prompt`.
+  - Added persistent `TODO.md` and `progress.txt` 3-step atomic task instructions via `on_pre_generation_prompt` (`_build_ralph_system_instructions`) and per-iteration prompts (`_build_ralph_iteration_prompt`), addressing state files relative to the agent's workspace (`/TODO.md`, `/progress.txt`) via [`_to_agent_workspace_path`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L63-L72), and inlining fresh `TODO.md` / `progress.txt` contents into the system prompt on every iteration under `--------RALPH STATE FILE INFO------------` ([`_build_ralph_state_block`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L230-L238)).
+  - Added hard-coded programmatic state file updates ([`_handle_programmatic_state_update`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L238-L353), [`_mark_first_unchecked_todo_done`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L145-L163), [`_append_progress_entry`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L166-L189)) and a guarded `KEEP`/`CLEAR` context-retention gate ([`_decide_keep_context`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L192-L235), capped by `ralph_max_consecutive_keeps`, default `1`), plus tightened `_generate_todo_content` to generate self-contained, artifact-producing tasks.
+  - Added a configurable `"Ralph Loop"` page inside `toolBoxPlugins` (with fallback to `tabs`) featuring a **Decision Agent** selector (`config["ralph_decision_agent"]`, resolved via [`_resolve_decision_agent_cfg`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L397-L412)), `ralph_max_consecutive_keeps`, `ralph_max_iterations`, `ralph_todo_file`, and `ralph_progress_file` settings with clean teardown in [`disable_plugin`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/ralph_plugin.py#L940-L988).
+  - Added extensible `ralph_verify_step` string hook (`_run_verification_hook` and `register_verification_hook`) to support deterministic test/linter/build verification gates.
+  - Added outer-loop check (`_evaluate_outer_loop`) that inspects `TODO.md` for remaining `- [ ]` items and checks for `<DONE>` / `TASK_COMPLETE` sentinels before spawning the next clean iteration.
+  - Updated [documentation/plugins/ralph_walkthrough.md](file:///home/leo/.pyvirtenvs/new_reactor/documentation/plugins/ralph_walkthrough.md) and added unit tests in [tests/test_ralph_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_ralph_plugin.py).
+
+## [Unreleased] - 2026-12-13
+
+### Added
+- **Auto Deep Agent Quick Toggle & Persistent Auto Web Checkbox**:
+  - Added [`auto_deep_agent_checkbox`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/auto_deep_agent_plugin.py#L108-L128) (`"Auto Deep"`) to `horizontalLayout_2` in [plugins/auto_deep_agent_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/auto_deep_agent_plugin.py), persisted via `config["auto_deep_agent_enabled"]` (default `True`), so [`decide_use_deepagents`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/auto_deep_agent_plugin.py#L36-L46) can be quickly enabled/disabled from the input bar without disabling the plugin.
+  - Updated [`enable_plugin`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py#L231-L291) and [`disable_plugin`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py#L294-L315) in [plugins/autonomous_web_search_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py) to persist and restore `auto_web_checkbox` via `config["auto_web_search_enabled"]`.
+  - Added unit tests in [tests/test_autonomous_web_search_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_autonomous_web_search_plugin.py) and [tests/test_auto_deep_agent_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_auto_deep_agent_plugin.py).
+
+### Fixed
+- **Web Search Backend Selection & 404 Snippet Fallback**:
+  - Added [`DEFAULT_SEARCH_BACKENDS`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L25) (`"duckduckgo,google,yahoo"`) with inline documentation of all available `ddgs` text backends and how to customize defaults, excluding `mojeek` by default to avoid session-bound `/go/v1/...` 404s.
+  - Extracted shared [`_ddgs_text_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L45-L67) helper in [toolz.py](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py) and updated [`interactive_web_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L93-L133), [`simple_web_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L220-L246), and [`auto_web_search_hook`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py#L101-L107) in [plugins/autonomous_web_search_plugin.py](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py) to use it so URLs are consistently normalized and `LAST_SEARCH_METADATA` is populated.
+  - Added [`_is_error_or_404_page`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L70-L90) and updated [`scrape_indexed_urls`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L148-L217) to include search snippets alongside scraped content and fall back to the search snippet when a scrape returns a 404 or error page.
+  - Updated search error and empty-result messages in [`interactive_web_search`](file:///home/leo/.pyvirtenvs/new_reactor/toolz.py#L135-L140) and [`auto_web_search_hook`](file:///home/leo/.pyvirtenvs/new_reactor/plugins/autonomous_web_search_plugin.py#L106-L117) to encourage the agent to retry `interactive_web_search`.
+  - Added unit tests in [tests/test_web_scraper_urls.py](file:///home/leo/.pyvirtenvs/new_reactor/tests/test_web_scraper_urls.py).
    
 ## [Unreleased] - 2026-12-12
 

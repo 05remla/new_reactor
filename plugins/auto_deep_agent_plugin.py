@@ -35,6 +35,15 @@ def _get_prompt(app):
 def _make_hook(app):
     def decide_use_deepagents(current, user_message="", llm=None, history=None,
                               default=False, status_update=None, cancel_flag_func=None, **kwargs):
+        # Respect quick enable/disable toggle
+        ui = getattr(app, "ui", None)
+        cb = getattr(ui, "auto_deep_agent_checkbox", None) if ui is not None else None
+        if cb is not None:
+            if not cb.isChecked():
+                return current
+        elif not app.config.get("auto_deep_agent_enabled", True):
+            return current
+
         # Respect earlier hooks that already decided
         if current in ("YES", "NO") or llm is None or not user_message:
             return current
@@ -95,6 +104,30 @@ def enable_plugin(main_window):
     main_window._auto_deep_agent_installed = True
 
     from PyQt5.QtWidgets import QWidget, QVBoxLayout, QLabel, QPlainTextEdit, QCheckBox, QPushButton, QComboBox
+
+    # --- Quick enable/disable checkbox by the input box ---
+    if hasattr(main_window.ui, "horizontalLayout_2"):
+        quick_cb = QCheckBox("Auto Deep", main_window.ui.centralwidget)
+        quick_cb.setStyleSheet("color: #16a085; font-weight: bold;")
+        quick_cb.setToolTip("Enable or disable Auto Deep Agent per-message routing")
+        quick_cb.setChecked(bool(main_window.config.get("auto_deep_agent_enabled", True)))
+        main_window.ui.auto_deep_agent_checkbox = quick_cb
+        main_window.ui.horizontalLayout_2.insertWidget(1, quick_cb)
+
+        def on_quick_toggle(state):
+            enabled = bool(state)
+            main_window.config["auto_deep_agent_enabled"] = enabled
+            if hasattr(main_window, "_save_config"):
+                main_window._save_config()
+            if hasattr(main_window, "write_to_chat"):
+                msg = (
+                    "<br><span style='color:#16a085;'><b>[Auto Deep Agent Enabled: Model will route DeepAgents per message.]</b></span><br>"
+                    if enabled
+                    else "<br><span style='color:#16a085;'><b>[Auto Deep Agent Disabled.]</b></span><br>"
+                )
+                main_window.write_to_chat(msg, is_new_message=False)
+
+        quick_cb.stateChanged.connect(on_quick_toggle)
 
     # --- Config tab ---
     tab = QWidget()
@@ -166,6 +199,14 @@ def disable_plugin(main_window):
     if hook:
         main_window.unregister_hook("decide_use_deepagents", hook)
         del main_window._auto_deep_agent_hook
+
+    if hasattr(main_window.ui, "auto_deep_agent_checkbox"):
+        cb = main_window.ui.auto_deep_agent_checkbox
+        cb.blockSignals(True)
+        if hasattr(main_window.ui, "horizontalLayout_2"):
+            main_window.ui.horizontalLayout_2.removeWidget(cb)
+        cb.deleteLater()
+        del main_window.ui.auto_deep_agent_checkbox
 
     tab = getattr(main_window, "_auto_deep_agent_tab", None)
     if tab is not None:

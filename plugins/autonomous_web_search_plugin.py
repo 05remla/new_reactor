@@ -100,14 +100,21 @@ def _install_auto_web_search_hook(app, is_gui: bool = True):
 
             for attempt in range(max_empty_retries + 1):
                 try:
-                    from ddgs import DDGS
-                    results = list(DDGS().text(query, safesearch="off", page=current_page, max_results=max_results))
-                    toolz.LAST_SEARCH_RESULTS = [res.get('href', '') for res in results if res.get('href')]
+                    results = toolz._ddgs_text_search(query, page=current_page, max_results=max_results)
+                    toolz.LAST_SEARCH_RESULTS = [res['href'] for res in results]
+                    toolz.LAST_SEARCH_METADATA = results
                 except Exception as e:
-                    return f"Error executing DuckDuckGo web search (possible timeout/rate-limit): {str(e)}"
+                    return (
+                        f"Error executing web search (possible timeout/rate-limit): {str(e)}. "
+                        "Please try calling `interactive_web_search` again (or slightly rephrase your query) "
+                        "— transient search errors often succeed on retry."
+                    )
 
                 if not results:
-                    return "No web search results found."
+                    return (
+                        "No web search results found. Please try calling `interactive_web_search` again "
+                        "with a broader or slightly rephrased query."
+                    )
 
                 formatted_results = f"Search Results for '{query}' (page={current_page}):\n\n"
                 for i, res in enumerate(results):
@@ -224,6 +231,7 @@ def enable_plugin(main_window):
     # 1. UI INJECTION
     checkbox = QCheckBox("Auto Web", main_window.ui.centralwidget)
     checkbox.setStyleSheet("color: #e67e22; font-weight: bold;")
+    checkbox.setChecked(bool(main_window.config.get("auto_web_search_enabled", False)))
     main_window.ui.auto_web_checkbox = checkbox
     main_window.ui.horizontalLayout_2.insertWidget(1, checkbox)
 
@@ -260,7 +268,11 @@ def enable_plugin(main_window):
     _install_auto_web_search_hook(main_window, is_gui=True)
 
     def on_toggle(state):
-        if state:
+        enabled = bool(state)
+        main_window.config["auto_web_search_enabled"] = enabled
+        if hasattr(main_window, "_save_config"):
+            main_window._save_config()
+        if enabled:
             main_window.write_to_chat(
                 "<br><span style='color:#e67e22;'><b>[Auto Web Enabled: Web search tool will autonomously evaluate and scrape results.]</b></span><br>",
                 is_new_message=False
@@ -286,6 +298,7 @@ def disable_plugin(main_window):
         del main_window._auto_web_js_runner
 
     if hasattr(main_window.ui, 'auto_web_checkbox'):
+        main_window.ui.auto_web_checkbox.blockSignals(True)
         main_window.ui.auto_web_checkbox.setChecked(False)
         main_window.ui.horizontalLayout_2.removeWidget(main_window.ui.auto_web_checkbox)
         main_window.ui.auto_web_checkbox.deleteLater()

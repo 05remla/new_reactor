@@ -38,7 +38,7 @@ Whether you want a sleek, persistent desktop chat environment, or a rapid comman
 
 ### Prerequisites
 - Python 3.8+
-- [LM Studio](https://lmstudio.ai/) (optional, but highly recommended for local inference)
+- `bubblewrap` (`bwrap`) — required on Linux for sandboxed `run_command` execution when `da_virtual` is enabled (e.g. `sudo apt install bubblewrap`)
 - [Arize Phoenix](https://phoenix.arize.com/) (optional, for tracing)
 
 ### Installation

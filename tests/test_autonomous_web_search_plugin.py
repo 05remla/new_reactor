@@ -118,6 +118,7 @@ def test_cli_mode_retries_next_page_on_empty_indices():
 
 def test_gui_mode_unchecked_falls_back_to_original():
     _restore_toolz()
+    real_original = toolz.interactive_web_search
     sentinel = MagicMock(return_value="ORIGINAL_SNIPPETS")
     toolz.interactive_web_search = sentinel
 
@@ -132,5 +133,49 @@ def test_gui_mode_unchecked_falls_back_to_original():
         out = toolz.interactive_web_search("hello", page=2, max_results=7)
         assert out == "ORIGINAL_SNIPPETS"
         sentinel.assert_called_once_with("hello", 2, 7)
+    finally:
+        _restore_toolz()
+        toolz.interactive_web_search = real_original
+
+
+def test_gui_auto_web_checkbox_persists_state(qtbot):
+    from PyQt5.QtWidgets import QWidget, QHBoxLayout
+    _restore_toolz()
+
+    central = QWidget()
+    layout = QHBoxLayout(central)
+    config_mgr = MagicMock()
+    config_mgr.list_agents.return_value = ["reactor_worker"]
+    chat_display = SimpleNamespace(page=lambda: MagicMock())
+    tabs = MagicMock()
+
+    gui_app = SimpleNamespace(
+        ui=SimpleNamespace(
+            centralwidget=central,
+            horizontalLayout_2=layout,
+            chat_display=chat_display,
+            tabs=tabs,
+        ),
+        config={"auto_web_search_enabled": True},
+        config_manager=config_mgr,
+        write_to_chat=MagicMock(),
+        _save_config=MagicMock(),
+    )
+
+    try:
+        plugin.enable_plugin(gui_app)
+        assert gui_app.ui.auto_web_checkbox.isChecked() is True
+
+        gui_app.ui.auto_web_checkbox.setChecked(False)
+        assert gui_app.config["auto_web_search_enabled"] is False
+        gui_app._save_config.assert_called()
+
+        gui_app.ui.auto_web_checkbox.setChecked(True)
+        assert gui_app.config["auto_web_search_enabled"] is True
+
+        # Disabling the plugin must not overwrite the saved preference
+        plugin.disable_plugin(gui_app)
+        assert gui_app.config["auto_web_search_enabled"] is True
+        assert not hasattr(gui_app.ui, "auto_web_checkbox")
     finally:
         _restore_toolz()

@@ -12,6 +12,17 @@
 '''
 # Temporary cache for interactive web searching
 LAST_SEARCH_RESULTS = []
+LAST_SEARCH_METADATA = []
+
+# Default search engine backends passed to DDGS().text(..., backend=...).
+# Available ddgs text backends:
+#   bing, brave, duckduckgo, google, grokipedia, mojeek, startpage, wikipedia, yahoo, yandex
+# Special values: "auto" (shuffles all backends) or "all".
+# Note: "mojeek" is excluded by default because its /go/v1/... redirect links are session-bound
+# and frequently return 404 when fetched later by the headless browser scraper.
+# To change the default backends, edit DEFAULT_SEARCH_BACKENDS below (comma-separated string)
+# or pass `backend=...` directly to `_ddgs_text_search`.
+DEFAULT_SEARCH_BACKENDS = "duckduckgo,google,yahoo"
 
 
 def _normalize_search_url(url: str) -> str:
@@ -30,6 +41,59 @@ def _normalize_search_url(url: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return ""
     return url
+
+
+def _ddgs_text_search(
+    query: str,
+    page: int = 1,
+    max_results: int = 10,
+    backend: str = DEFAULT_SEARCH_BACKENDS,
+) -> list[dict]:
+    """Run a DDGS text search and return results with normalized http(s) hrefs."""
+    from ddgs import DDGS
+    raw_results = list(
+        DDGS().text(
+            query,
+            safesearch="off",
+            page=page,
+            max_results=max_results,
+            backend=backend,
+        )
+    )
+    results = []
+    for res in raw_results:
+        norm_href = _normalize_search_url(res.get('href', ''))
+        if norm_href:
+            res_copy = dict(res)
+            res_copy['href'] = norm_href
+            results.append(res_copy)
+    return results
+
+
+def _is_error_or_404_page(text: str) -> bool:
+    """Return True if scraped page text looks empty, an error, or a 404/not-found page."""
+    if not isinstance(text, str):
+        return True
+    stripped = text.strip()
+    if not stripped:
+        return True
+    lower = stripped.lower()
+    if lower.startswith("error") or lower.startswith("invalid url"):
+        return True
+    if "emotionsdemo" in lower and "404" in lower:
+        return True
+    if len(stripped) < 600 and "404" in lower and any(
+        marker in lower
+        for marker in (
+            "page not found",
+            "can't seem to find the page",
+            "cannot find the page",
+            "page you are looking for",
+            "not found",
+        )
+    ):
+        return True
+    return False
 
 
 def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
@@ -55,19 +119,11 @@ def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
         RETURNS:
             A string listing the enumerated search results and instructions on how to read them.
     '''
-    import json
-    global LAST_SEARCH_RESULTS
+    global LAST_SEARCH_RESULTS, LAST_SEARCH_METADATA
     try:
-        from ddgs import DDGS
-        raw_results = list(DDGS().text(query, safesearch="off", page=page, max_results=max_results))
-        results = []
-        for res in raw_results:
-            norm_href = _normalize_search_url(res.get('href', ''))
-            if norm_href:
-                res_copy = dict(res)
-                res_copy['href'] = norm_href
-                results.append(res_copy)
+        results = _ddgs_text_search(query, page=page, max_results=max_results)
         LAST_SEARCH_RESULTS = [res['href'] for res in results]
+        LAST_SEARCH_METADATA = results
         
         output = f"Search Results for '{query}':\n\n"
         for i, res in enumerate(results):
@@ -77,7 +133,11 @@ def interactive_web_search(query: str, page: int = 1, max_results: int = 10):
         output += "SYSTEM INSTRUCTION: To read the full content of any of these pages, you MUST now call the `scrape_indexed_urls` tool and provide a list of index numbers (e.g., [0, 1])."
         return output
     except Exception as e:
-        return f"Error executing web search: {str(e)}"
+        return (
+            f"Error executing web search: {str(e)}. "
+            "Please try calling `interactive_web_search` again (or slightly rephrase your query) "
+            "— transient search errors often succeed on retry."
+        )
 
 
 def get_date_and_time():
@@ -109,7 +169,7 @@ def scrape_indexed_urls(indices: list):
             A string containing the combined scraped data for all requested indices.
     '''
     import json
-    global LAST_SEARCH_RESULTS
+    global LAST_SEARCH_RESULTS, LAST_SEARCH_METADATA
     
     if not LAST_SEARCH_RESULTS:
         return "Error: No search results found in cache. You must run `interactive_web_search` first."
@@ -126,9 +186,36 @@ def scrape_indexed_urls(indices: list):
                 scraped = simple_web_scraper(url, max_data=5000)
                 try:
                     scraped_dict = json.loads(scraped)
-                    output_data[f"[{idx}] {url}"] = scraped_dict.get('html', 'No content retrieved.')
+                    content = scraped_dict.get('html', 'No content retrieved.')
                 except Exception:
-                    output_data[f"[{idx}] {url}"] = scraped
+                    content = scraped
+
+                meta = (
+                    LAST_SEARCH_METADATA[idx]
+                    if idx < len(LAST_SEARCH_METADATA)
+                    else None
+                )
+                snippet_block = ""
+                if isinstance(meta, dict):
+                    title = (meta.get('title') or '').strip()
+                    body = (meta.get('body') or '').strip()
+                    if title or body:
+                        snippet_block = f"Title: {title}\nSnippet: {body}"
+
+                if _is_error_or_404_page(content):
+                    if snippet_block:
+                        output_data[f"[{idx}] {url}"] = (
+                            f"[Scrape failed or returned 404/error page; using search snippet]\n{snippet_block}"
+                        )
+                    else:
+                        output_data[f"[{idx}] {url}"] = content
+                else:
+                    if snippet_block:
+                        output_data[f"[{idx}] {url}"] = (
+                            f"[Search Snippet]\n{snippet_block}\n\n[Scraped Content]\n{content}"
+                        )
+                    else:
+                        output_data[f"[{idx}] {url}"] = content
             else:
                 output_data[f"[{idx}]"] = "Error: Index out of bounds."
         except Exception as e:
@@ -160,16 +247,7 @@ def simple_web_search(query: str = 'query here',
     '''
     import json
     try:
-        from ddgs import DDGS
-        raw_results = list(DDGS().text(
-            query, safesearch="off", max_results=max_results))
-        results = []
-        for res in raw_results:
-            norm_href = _normalize_search_url(res.get('href', ''))
-            if norm_href:
-                res_copy = dict(res)
-                res_copy['href'] = norm_href
-                results.append(res_copy)
+        results = _ddgs_text_search(query, page=1, max_results=max_results)
         return json.dumps(results, ensure_ascii=False)
     except Exception as e:
         return json.dumps([{'title': 'Error', 'href': '', 'body': f'Error executing web search: {str(e)}'}])
@@ -750,13 +828,277 @@ def list_notes():
 # ==========================================
 # CORE CODING & WORKSPACE AGENT TOOLS
 # ==========================================
+def _get_workspace_root() -> str:
+    import os
+    da_root = os.environ.get("DEEP_AGENTS_WORKING_DIR")
+    if not da_root:
+        try:
+            da_root = _load_active_config().get("da_root_dir")
+        except Exception:
+            da_root = None
+    return os.path.realpath(da_root or os.getcwd())
+
+
+def _is_virtual_mode_enabled() -> bool:
+    import os
+    env_virtual = os.environ.get("DEEP_AGENTS_VIRTUAL")
+    if env_virtual is not None:
+        return env_virtual.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        return bool(_load_active_config().get("da_virtual", True))
+    except Exception:
+        return True
+
+
+SANDBOX_WORKSPACE_MOUNT = "/workspace"
+
+
 def _resolve_workspace_path(path: str = "."):
     import os
-    workspace = os.environ.get("DEEP_AGENTS_WORKING_DIR") or os.getcwd()
-    expanded = os.path.expanduser(path)
+    workspace = _get_workspace_root()
+    raw = (path or ".").replace("\\", "/")
+
+    if _is_virtual_mode_enabled():
+        if raw == "~" or raw.startswith("~/"):
+            raise ValueError(
+                f"Blocked: Path '{path}' escapes virtual workspace '{SANDBOX_WORKSPACE_MOUNT}'."
+            )
+
+        if raw == SANDBOX_WORKSPACE_MOUNT or raw == SANDBOX_WORKSPACE_MOUNT + "/":
+            candidate = workspace
+        elif raw.startswith(SANDBOX_WORKSPACE_MOUNT + "/"):
+            candidate = os.path.join(workspace, raw[len(SANDBOX_WORKSPACE_MOUNT) + 1 :])
+        elif os.path.isabs(raw):
+            real_expanded = os.path.realpath(raw)
+            if os.path.commonpath([workspace, real_expanded]) == workspace:
+                return real_expanded
+            # Backward-compatible alias: leading '/' maps inside workspace root
+            candidate = os.path.join(workspace, raw.lstrip("/"))
+        else:
+            candidate = os.path.join(workspace, raw)
+
+        resolved = os.path.realpath(candidate)
+        if os.path.commonpath([workspace, resolved]) != workspace:
+            raise ValueError(
+                f"Blocked: Path '{path}' escapes virtual workspace '{SANDBOX_WORKSPACE_MOUNT}'."
+            )
+        return resolved
+
+    expanded = os.path.expanduser(path or ".")
     if os.path.isabs(expanded):
-        return expanded
+        return os.path.realpath(expanded)
     return os.path.normpath(os.path.join(workspace, expanded))
+
+
+def _to_sandbox_cwd(workspace: str, cwd: str) -> str:
+    import os
+    real_ws = os.path.realpath(workspace)
+    real_cwd = os.path.realpath(cwd)
+    rel = os.path.relpath(real_cwd, real_ws)
+    if rel == ".":
+        return SANDBOX_WORKSPACE_MOUNT
+    return os.path.join(SANDBOX_WORKSPACE_MOUNT, rel)
+
+
+def _to_virtual_cwd(workspace: str, cwd: str) -> str:
+    import os
+    real_ws = os.path.realpath(workspace)
+    real_cwd = os.path.realpath(cwd)
+    rel = os.path.relpath(real_cwd, real_ws)
+    if rel == ".":
+        return SANDBOX_WORKSPACE_MOUNT
+    return SANDBOX_WORKSPACE_MOUNT + "/" + rel.replace(os.sep, "/")
+
+
+def _sanitize_sandbox_output(text: str, workspace: str | None = None) -> str:
+    import os
+    if not text:
+        return text
+    if workspace:
+        real_ws = os.path.realpath(workspace)
+        text = text.replace(real_ws + os.sep, SANDBOX_WORKSPACE_MOUNT + "/")
+        text = text.replace(real_ws, SANDBOX_WORKSPACE_MOUNT)
+    return text
+
+
+def _build_sanitized_env(home_dir: str = SANDBOX_WORKSPACE_MOUNT) -> dict:
+    import os
+    safe_keys = ("PATH", "LANG", "LC_ALL", "TERM", "PYTHONIOENCODING")
+    env = {k: os.environ[k] for k in safe_keys if k in os.environ}
+    env["HOME"] = home_dir
+    env["TMPDIR"] = "/tmp"
+    return env
+
+
+def _build_bwrap_command(inner_cmd: list, workspace: str, cwd: str, allow_network: bool = False) -> list:
+    import os
+    import shutil
+    import sys
+
+    bwrap_bin = shutil.which("bwrap")
+    if not bwrap_bin:
+        raise FileNotFoundError(
+            "Blocked: Virtual filesystem mode is enabled, but 'bwrap' (bubblewrap) is not installed."
+        )
+
+    cmd = [
+        bwrap_bin,
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--new-session",
+        "--cap-drop", "ALL",
+        "--die-with-parent",
+    ]
+    if not allow_network:
+        cmd.append("--unshare-net")
+
+    for ro_dir in ("/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc/alternatives"):
+        if os.path.exists(ro_dir):
+            cmd.extend(["--ro-bind", ro_dir, ro_dir])
+
+    # Expose active Python virtualenv runtime read-only without exposing app root configs
+    if sys.prefix != sys.base_prefix:
+        for venv_sub in ("bin", "lib", "include", "pyvenv.cfg"):
+            sub_path = os.path.join(sys.prefix, venv_sub)
+            if os.path.exists(sub_path):
+                cmd.extend(["--ro-bind", sub_path, sub_path])
+
+    sandbox_cwd = _to_sandbox_cwd(workspace, cwd)
+    cmd.extend([
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--bind", workspace, SANDBOX_WORKSPACE_MOUNT,
+        "--chdir", sandbox_cwd,
+        "--",
+    ])
+    cmd.extend(inner_cmd)
+    return cmd
+
+
+def _prepare_virtual_command(command: str, workspace: str, cwd: str, allow_ops: bool = False):
+    '''
+        Internal helper (NOT an agent tool).
+        When virtual_mode is enabled, validates that path-like arguments in
+        `command` stay within `workspace` (blocking `~`, `..` escapes, and
+        escaping symlinks) and translates agent-facing virtual `/` paths to the
+        internal `bwrap` workspace mount (`SANDBOX_WORKSPACE_MOUNT`), matching
+        DeepAgents' `FilesystemBackend(virtual_mode=True)` where `/` is `da_root_dir`.
+
+        Returns:
+            (True, inner_cmd_list) on success, or (False, error_message) if blocked.
+    '''
+    import os
+    import shlex
+
+    real_workspace = os.path.realpath(workspace)
+    real_cwd = os.path.realpath(cwd)
+
+    try:
+        lexer = shlex.shlex(command.strip(), posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError as e:
+        return (False, f"Blocked: Malformed shell syntax ({str(e)}).")
+
+    chain_ops = {";", "&&", "||", "|", "|&", "&"}
+    redir_ops = {">", ">>", "<", "<<", "<>", ">&", "<&", "&>", "&>>"}
+
+    def _map_virtual_path(candidate: str):
+        if not candidate or candidate == "/dev/null":
+            return (True, candidate)
+
+        if candidate == "~" or candidate.startswith("~"):
+            return (
+                False,
+                f"Blocked: Path argument '{candidate}' escapes virtual workspace '{SANDBOX_WORKSPACE_MOUNT}'."
+            )
+
+        if candidate.startswith("/"):
+            if candidate == SANDBOX_WORKSPACE_MOUNT or candidate == SANDBOX_WORKSPACE_MOUNT + "/":
+                rel_inside = ""
+            elif candidate.startswith(SANDBOX_WORKSPACE_MOUNT + "/"):
+                rel_inside = candidate[len(SANDBOX_WORKSPACE_MOUNT) + 1 :]
+            else:
+                rel_inside = candidate.lstrip("/")
+            host_joined = os.path.join(real_workspace, rel_inside)
+            host_real = os.path.realpath(host_joined)
+            if os.path.commonpath([real_workspace, host_real]) != real_workspace:
+                return (
+                    False,
+                    f"Blocked: Path argument '{candidate}' escapes virtual workspace '{SANDBOX_WORKSPACE_MOUNT}'."
+                )
+            rel_clean = os.path.relpath(host_real, real_workspace)
+            if rel_clean == ".":
+                return (True, SANDBOX_WORKSPACE_MOUNT)
+            return (True, os.path.join(SANDBOX_WORKSPACE_MOUNT, rel_clean))
+
+        parts = candidate.replace("\\", "/").split("/")
+        joined = os.path.join(real_cwd, candidate)
+        if ".." in parts or os.path.islink(joined) or os.path.exists(joined):
+            real_target = os.path.realpath(joined)
+            if os.path.commonpath([real_workspace, real_target]) != real_workspace:
+                return (
+                    False,
+                    f"Blocked: Path argument '{candidate}' escapes virtual workspace '{SANDBOX_WORKSPACE_MOUNT}'."
+                )
+        return (True, candidate)
+
+    rewritten_tokens = []
+    expect_cmd = True
+    for tok in tokens:
+        if tok in chain_ops:
+            expect_cmd = True
+            rewritten_tokens.append((tok, True))
+            continue
+        if tok in redir_ops:
+            rewritten_tokens.append((tok, True))
+            continue
+        if expect_cmd:
+            expect_cmd = False
+            rewritten_tokens.append((tok, False))
+            continue
+
+        if tok.startswith("-"):
+            if "=" in tok:
+                flag_prefix, candidate = tok.split("=", 1)
+                ok, mapped = _map_virtual_path(candidate)
+                if not ok:
+                    return (False, mapped)
+                rewritten_tokens.append((f"{flag_prefix}={mapped}", False))
+                continue
+
+            # Inspect attached short-flag path values like -f/etc/passwd, -C/tmp, -I../secret, -f~/foo
+            path_start = -1
+            for marker in ("/", "~", ".."):
+                idx = tok.find(marker, 1)
+                if idx != -1 and (path_start == -1 or idx < path_start):
+                    path_start = idx
+            if path_start == -1:
+                rewritten_tokens.append((tok, False))
+                continue
+
+            flag_prefix = tok[:path_start]
+            candidate = tok[path_start:]
+            ok, mapped = _map_virtual_path(candidate)
+            if not ok:
+                return (False, mapped)
+            rewritten_tokens.append((f"{flag_prefix}{mapped}", False))
+            continue
+
+        ok, mapped = _map_virtual_path(tok)
+        if not ok:
+            return (False, mapped)
+        rewritten_tokens.append((mapped, False))
+
+    if allow_ops:
+        shell_str = " ".join(
+            tok if is_op else shlex.quote(tok)
+            for tok, is_op in rewritten_tokens
+        )
+        return (True, ["/bin/sh", "-c", shell_str])
+    return (True, [tok for tok, _ in rewritten_tokens])
 
 
 # ==========================================
@@ -764,9 +1106,23 @@ def _resolve_workspace_path(path: str = "."):
 # ==========================================
 def _get_command_policy_path():
     import os
-    project_dir = os.path.dirname(os.path.realpath(__file__))
-    default_path = os.path.join(project_dir, "command_policy.json")
-    return os.path.realpath(os.environ.get("DEEP_AGENTS_COMMAND_POLICY", default_path))
+    env_policy = os.environ.get("DEEP_AGENTS_COMMAND_POLICY")
+    if env_policy:
+        return os.path.realpath(env_policy)
+
+    da_root_dir = os.environ.get("DEEP_AGENTS_WORKING_DIR")
+    if not da_root_dir:
+        try:
+            da_root_dir = _load_active_config().get("da_root_dir")
+        except Exception:
+            da_root_dir = None
+
+    if da_root_dir:
+        project_dir = os.path.dirname(os.path.normpath(da_root_dir))
+    else:
+        project_dir = os.path.dirname(os.path.realpath(__file__))
+
+    return os.path.realpath(os.path.join(project_dir, "command_policy.json"))
 
 
 def _is_protected_file(path: str) -> bool:
@@ -956,7 +1312,10 @@ def grep_search(query: str = "def main",
     import fnmatch
     import subprocess as sp
 
-    target_dir = _resolve_workspace_path(directory)
+    try:
+        target_dir = _resolve_workspace_path(directory)
+    except ValueError as e:
+        return str(e)
     if not os.path.exists(target_dir):
         return f"Error: Directory not found: '{target_dir}'"
 
@@ -1043,7 +1402,10 @@ def find_files(pattern: str = "*",
     import os
     import fnmatch
 
-    target_dir = _resolve_workspace_path(directory)
+    try:
+        target_dir = _resolve_workspace_path(directory)
+    except ValueError as e:
+        return str(e)
     if not os.path.isdir(target_dir):
         return f"Error: Directory not found: '{target_dir}'"
 
@@ -1088,6 +1450,7 @@ def run_command(command: str = "ls -la",
             policy (whitelist or blacklist). Returns the exit code, stdout, and
             stderr with automatic output truncation.
             **Do NOT run interactive commands (e.g. vim, top, less) or unbounded daemons.**
+            **Do NOT use compound commands or operators (|, ||, &, &&, $()).**
         ARGS:
             1. command: str = "ls -la" (shell command to execute)
             2. working_dir: str = "." (workspace-relative or absolute working directory)
@@ -1105,7 +1468,10 @@ def run_command(command: str = "ls -la",
     if not allowed:
         return reason
 
-    cwd = _resolve_workspace_path(working_dir)
+    try:
+        cwd = _resolve_workspace_path(working_dir)
+    except ValueError as e:
+        return str(e)
     if not os.path.isdir(cwd):
         return f"Error: Working directory not found: '{cwd}'"
 
@@ -1113,9 +1479,38 @@ def run_command(command: str = "ls -la",
     if err:
         return err
     allow_ops = bool(policy.get("allow_shell_operators", False))
+    allow_network = bool(policy.get("allow_network", False))
+    virtual_mode = _is_virtual_mode_enabled()
+    display_cwd = cwd
 
     try:
-        if allow_ops:
+        if virtual_mode:
+            workspace = _get_workspace_root()
+            paths_ok, inner_or_reason = _prepare_virtual_command(
+                command,
+                workspace=workspace,
+                cwd=cwd,
+                allow_ops=allow_ops,
+            )
+            if not paths_ok:
+                return inner_or_reason
+            display_cwd = _to_virtual_cwd(workspace, cwd)
+            bwrap_cmd = _build_bwrap_command(
+                inner_or_reason,
+                workspace=workspace,
+                cwd=cwd,
+                allow_network=allow_network,
+            )
+            proc = sp.run(
+                bwrap_cmd,
+                shell=False,
+                cwd=cwd,
+                env=_build_sanitized_env(),
+                capture_output=True,
+                text=True,
+                timeout=int(timeout),
+            )
+        elif allow_ops:
             proc = sp.run(
                 command,
                 shell=True,
@@ -1134,13 +1529,16 @@ def run_command(command: str = "ls -la",
                 timeout=int(timeout),
             )
 
+        stdout_text = _sanitize_sandbox_output(proc.stdout, workspace) if virtual_mode else proc.stdout
+        stderr_text = _sanitize_sandbox_output(proc.stderr, workspace) if virtual_mode else proc.stderr
+
         combined = ""
-        if proc.stdout:
-            combined += f"STDOUT:\n{proc.stdout}"
-        if proc.stderr:
+        if stdout_text:
+            combined += f"STDOUT:\n{stdout_text}"
+        if stderr_text:
             if combined:
                 combined += "\n"
-            combined += f"STDERR:\n{proc.stderr}"
+            combined += f"STDERR:\n{stderr_text}"
         if not combined.strip():
             combined = "(no output)"
 
@@ -1154,7 +1552,7 @@ def run_command(command: str = "ls -la",
                 f"{combined[-tail_len:]}"
             )
 
-        return f"Exit Code: {proc.returncode}\nCWD: {cwd}\n{combined}"
+        return f"Exit Code: {proc.returncode}\nCWD: {display_cwd}\n{combined}"
     except sp.TimeoutExpired:
         return (
             f"Error: Command timed out after {timeout}s: `{command}`. "

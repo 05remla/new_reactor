@@ -94,6 +94,7 @@ selection-color: #000000;</string>
      </property>
      <addaction name="actionStart_Profiling"/>
      <addaction name="actionOpen_Browser"/>
+     <addaction name="actionStart_Simple_Profiler"/>
     </widget>
     <addaction name="menuConfig"/>
     <addaction name="menuProfiling"/>
@@ -993,8 +994,8 @@ color: black;</string>
                <rect>
                 <x>0</x>
                 <y>0</y>
-                <width>371</width>
-                <height>421</height>
+                <width>100</width>
+                <height>30</height>
                </rect>
               </property>
               <attribute name="label">
@@ -1346,7 +1347,7 @@ color: black;
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Start Profiling</string>
+    <string>Start Arize Phoenix</string>
    </property>
   </action>
   <action name="actionOpen_Browser">
@@ -1365,6 +1366,14 @@ color: black;
   <action name="actionChange_Project">
    <property name="text">
     <string>Change Project/Config</string>
+   </property>
+  </action>
+  <action name="actionStart_Simple_Profiler">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Start Simple Profiler</string>
    </property>
   </action>
  </widget>

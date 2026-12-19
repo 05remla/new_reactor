@@ -72,3 +72,75 @@ def test_simple_web_scraper_resolves_mojeek_redirect_before_retrieve():
 
     mock_browser.retrieve.assert_called_once_with("https://www.mojeek.com/go/v1/xyz")
     assert res["html"] == "hello"
+
+
+def test_default_search_backends_passed_to_ddgs():
+    assert toolz.DEFAULT_SEARCH_BACKENDS == "duckduckgo,google,yahoo"
+
+    fake_ddgs_mod = ModuleType("ddgs")
+    fake_ddgs_instance = MagicMock()
+    fake_ddgs_instance.text.return_value = [
+        {"title": "Example", "href": "https://example.com", "body": "Snippet"},
+    ]
+    fake_ddgs_mod.DDGS = MagicMock(return_value=fake_ddgs_instance)
+
+    with patch.dict(sys.modules, {"ddgs": fake_ddgs_mod}):
+        results = toolz._ddgs_text_search("test query", page=2, max_results=5)
+
+    assert len(results) == 1
+    fake_ddgs_instance.text.assert_called_once_with(
+        "test query",
+        safesearch="off",
+        page=2,
+        max_results=5,
+        backend="duckduckgo,google,yahoo",
+    )
+
+
+def test_is_error_or_404_page():
+    mojeek_404 = (
+        "Web Images News Emotionsdemo\n404\n"
+        "We can't seem to find the page you are looking for.\n"
+        "Ironic, we know...\nLets try and find something else!\nGO TO HOMEPAGE"
+    )
+    assert toolz._is_error_or_404_page(mojeek_404) is True
+    assert toolz._is_error_or_404_page("Error: timeout") is True
+    assert toolz._is_error_or_404_page("   ") is True
+    assert toolz._is_error_or_404_page("404 Page Not Found") is True
+    assert toolz._is_error_or_404_page("Full article body with plenty of real content.") is False
+
+
+def test_scrape_indexed_urls_falls_back_to_snippet_on_404_and_includes_snippet_on_success():
+    toolz.LAST_SEARCH_RESULTS = ["https://example.com/404", "https://example.com/ok"]
+    toolz.LAST_SEARCH_METADATA = [
+        {"title": "Missing Page", "href": "https://example.com/404", "body": "Useful snippet 404"},
+        {"title": "Good Page", "href": "https://example.com/ok", "body": "Useful snippet ok"},
+    ]
+
+    def fake_scraper(url, max_data=5000):
+        if "404" in url:
+            return json.dumps({
+                "title": "404",
+                "href": url,
+                "html": "Web Images News Emotionsdemo\n404\nWe can't seem to find the page you are looking for.",
+            })
+        return json.dumps({"title": "Good", "href": url, "html": "Full scraped article text."})
+
+    with patch.object(toolz, "simple_web_scraper", side_effect=fake_scraper):
+        out = json.loads(toolz.scrape_indexed_urls([0, 1]))
+
+    assert "falling back" not in out["[0] https://example.com/404"]  # exact phrasing check
+    assert "using search snippet" in out["[0] https://example.com/404"]
+    assert "Useful snippet 404" in out["[0] https://example.com/404"]
+    assert "[Search Snippet]" in out["[1] https://example.com/ok"]
+    assert "Useful snippet ok" in out["[1] https://example.com/ok"]
+    assert "Full scraped article text." in out["[1] https://example.com/ok"]
+
+
+def test_interactive_web_search_error_encourages_retry():
+    with patch.object(toolz, "_ddgs_text_search", side_effect=RuntimeError("No results found")):
+        out = toolz.interactive_web_search("test query")
+
+    assert "Error executing web search: No results found" in out
+    assert "interactive_web_search" in out
+    assert "again" in out.lower()

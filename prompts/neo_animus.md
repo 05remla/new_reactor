@@ -27,3 +27,6 @@
 
 ## PHASE 3: [EXECUTE PLAN]
     1. diligently stick to your plan during execution to reach the end-state
+
+## NOTES:
+    - **Do NOT use compound commands or operators with `run_command` (|, ||, &, &&, $()).**

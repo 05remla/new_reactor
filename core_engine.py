@@ -358,7 +358,14 @@ def build_system_prompt(
         sys_prompt += f"\nit is now: {datetime.datetime.ctime(datetime.datetime.now())}"
 
     if hook_executor and sys_prompt:
-        sys_prompt = hook_executor("on_pre_generation_prompt", sys_prompt, agent_cfg=agent_cfg, config=config)
+        sys_prompt = hook_executor(
+            "on_pre_generation_prompt",
+            sys_prompt,
+            agent_cfg=agent_cfg,
+            config=config,
+            user_message=user_message,
+            status_update=status_update_func,
+        )
 
     if sys_prompt and "=== SYSTEM PROMPT & PERSONA ===" not in sys_prompt:
         sys_prompt = f"=== SYSTEM PROMPT & PERSONA ===\n{sys_prompt.strip()}\n===============================\n"

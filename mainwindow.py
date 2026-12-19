@@ -590,6 +590,45 @@ class MstyCloneApp(QMainWindow):
         else:
             self._stop_phoenix()
 
+    def _start_simple_profiler(self):
+        try:
+            from datetime import datetime
+            from simple_profiler import SimpleProfiler
+
+            da_root = self.config.get("da_root_dir", os.path.join(app_dir, "workspace"))
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            trace_path = os.path.join(
+                os.path.normpath(da_root),
+                "traces",
+                f"agent_traces_{timestamp}.jsonl",
+            )
+
+            if not hasattr(self, '_simple_profiler') or self._simple_profiler is None:
+                self._simple_profiler = SimpleProfiler(trace_path)
+
+            out_path = self._simple_profiler.start(log_path=trace_path)
+            print(f"[Tracing] Simple Profiler active -> {out_path}")
+        except Exception as e:
+            print(f"[Tracing Warning] Failed to start Simple Profiler: {e}")
+
+    def _stop_simple_profiler(self):
+        try:
+            if hasattr(self, '_simple_profiler') and self._simple_profiler is not None:
+                phoenix_active = (
+                    hasattr(self.ui, 'actionStart_Profiling')
+                    and self.ui.actionStart_Profiling.isChecked()
+                )
+                self._simple_profiler.stop(uninstrument=not phoenix_active)
+            print("[Tracing] Simple Profiler disabled.")
+        except Exception as e:
+            print(f"[Tracing Warning] Failed to stop Simple Profiler: {e}")
+
+    def _toggle_simple_profiler(self, checked):
+        if checked:
+            self._start_simple_profiler()
+        else:
+            self._stop_simple_profiler()
+
     def _is_main_instance(self):
         ret = False
         flag = '/tmp/msty_like_main_flag'
@@ -1239,6 +1278,8 @@ class MstyCloneApp(QMainWindow):
             lambda: stringx(f'pcmanfm-qt {self.session_templates}', wait=False))        
         
         self.ui.actionStart_Profiling.toggled.connect(self._toggle_profiling)
+        if hasattr(self.ui, 'actionStart_Simple_Profiler'):
+            self.ui.actionStart_Simple_Profiler.toggled.connect(self._toggle_simple_profiler)
 
         # Plugins
         self._init_plugins()
